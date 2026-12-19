@@ -111,10 +111,12 @@ The result depends on the type: text files are returned as text in parts of 20,0
 | --- | --- |
 | Portal passwords | Argon2id, 64 MiB, 3 passes, 4 lanes, in PHC format. Hashes with lower cost are renewed at the next sign-in. At most four at once, so a flood of sign-ins cannot exhaust the memory. |
 | TOTP | RFC 6238, one step of clock difference allowed. A code works once; using it is an atomic database update. |
-| Guessing | 10 sign-in attempts per minute per address. An account locks for 15 minutes after 20 failures. |
-| User names | Unknown users cost the same time and give the same message. |
+| Guessing | Per address 10 sign-in attempts per minute, and per user name and address 10 per 15 minutes. An IPv6 /64 counts as one address. As a second line the whole account locks for 15 minutes after 100 wrong passwords or 20 wrong codes, so a stranger cannot easily keep the real user out. |
+| User names | Unknown, blocked and existing users cost the same time and give the same message. |
+| Password change | Ends other sessions and, unless the user unticks the box, the access of all AI clients. |
 | Mailbox passwords and TOTP keys | Encrypted with ASP.NET Core data protection. The keys are in `/data/keys`, next to the database. This protects a copy of the database alone, not a copy of the whole folder. |
 | Changing a server | The password must be entered again when host, port or encryption changes. A hijacked session can therefore not send a stored password to another server. |
+| Permission page | Shows where the answer goes, with international domain names in their `xn--` form, because letters of different alphabets can look the same. |
 | Encryption of connections | TLS or STARTTLS are strict and never fall back to plain text. "None" must be chosen explicitly. |
 | Ownership | Every query filters on the user. The user id comes from the session or token, never from input. |
 | Public address | Comes from the configuration, never from the `Host` header. The server refuses to start on `http://` for other hosts than localhost, unless that is explicitly allowed. |
@@ -182,7 +184,9 @@ python scripts/build-pdf.py
 
 1. Run all tests and check the coverage.
 2. Build the image, start it with the hardening from `docker-compose.yml` and use it (`scripts/smoke-test.sh`).
-3. Publish for `amd64` and `arm64`, only after a push and only when the steps above succeeded.
+3. Publish for `amd64` and `arm64`, not for pull requests and only when the steps above succeeded.
+
+Every Monday the workflow also rebuilds `latest`, so the image gets the security updates of .NET and Ubuntu. GitHub pauses this schedule after 60 days without commits.
 
 | Branch | Image |
 | --- | --- |

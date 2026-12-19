@@ -34,7 +34,7 @@ volumes:
 Change two settings:
 
 - `App__PublicUrl` is the exact address you type in the browser, without a path. To try it on your own machine first, use `http://localhost:8080`.
-- `App__TrustedProxies` is the address or range from which your reverse proxy reaches the container. The example covers the default Docker networks. Without this setting all visitors count as one for the sign-in limit. Leave the line out if you do not use a proxy.
+- `App__TrustedProxies` is the address or range from which your reverse proxy reaches the container. The example covers the default Docker networks. Without this setting all visitors count as one for the sign-in limit, so one visitor can block the others. Leave the line out if you do not use a proxy.
 
 Use the tag `test` instead of `latest` to try the newest development version.
 
@@ -86,6 +86,7 @@ server {
         proxy_pass http://127.0.0.1:8080;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_buffering off;
+        client_max_body_size 30m;
         proxy_read_timeout 300s;
     }
 }
