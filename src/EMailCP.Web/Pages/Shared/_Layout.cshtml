@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>@ViewData["Title"] - E-MailCP</title>
+    <link rel="icon" href="~/icon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="~/site.css" asp-append-version="true">
+</head>
+<body>
+    @if (User.Identity?.IsAuthenticated == true)
+    {
+        <header>
+            <a class="brand" asp-page="/Index"><img src="~/icon.svg" alt="" width="24" height="24">E-MailCP</a>
+            <nav aria-label="Main">
+                <a asp-page="/Index">Accounts</a>
+                <a asp-page="/Apps">AI clients</a>
+                <a asp-page="/Activity">Sent mail</a>
+                <a asp-page="/Security">Security</a>
+            </nav>
+            <form method="post" asp-page="/Logout">
+                <span class="muted">@User.Identity.Name</span>
+                <button class="link">Sign out</button>
+            </form>
+        </header>
+    }
+    <main>
+        @if (TempData["Message"] is string message)
+        {
+            <p class="notice" role="status">@message</p>
+        }
+        @RenderBody()
+    </main>
+    <script src="~/site.js" asp-append-version="true" defer></script>
+</body>
+</html>
