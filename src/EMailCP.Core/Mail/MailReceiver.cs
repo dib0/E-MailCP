@@ -58,9 +58,7 @@ public sealed class MailReceiver(MailConnector connector, IOptions<MailOptions> 
         {
             try
             {
-                var folder = name.Equals("INBOX", StringComparison.OrdinalIgnoreCase)
-                    ? imap.Inbox ?? throw new FolderNotFoundException(name)
-                    : await imap.GetFolderAsync(name, ct);
+                var folder = await FolderAsync(imap, name, ct);
                 results.Add(await FetchFolderAsync(folder, name, cutoffUtc, knownByFolder[name].ToHashSet(), ct));
             }
             catch (Exception ex) when (ex is FolderNotFoundException or ImapCommandException)
@@ -73,6 +71,11 @@ public sealed class MailReceiver(MailConnector connector, IOptions<MailOptions> 
         await imap.DisconnectAsync(true, ct);
         return results;
     }
+
+    internal static async Task<IMailFolder> FolderAsync(ImapClient imap, string name, CancellationToken ct) =>
+        name.Equals("INBOX", StringComparison.OrdinalIgnoreCase)
+            ? imap.Inbox ?? throw new FolderNotFoundException(name)
+            : await imap.GetFolderAsync(name, ct);
 
     private async Task<FolderResult> FetchFolderAsync(
         IMailFolder folder, string name, DateTime cutoffUtc, HashSet<string> known, CancellationToken ct)

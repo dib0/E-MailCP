@@ -12,6 +12,9 @@ public sealed class SentMailLog
     public string FromAddress { get; set; } = "";
     public string Recipients { get; set; } = "";
     public string Subject { get; set; } = "";
+
+    /// <summary>Names of the attached files, separated by commas.</summary>
+    public string Attachments { get; set; } = "";
     public string ClientName { get; set; } = "";
     public DateTime CreatedUtc { get; set; }
     public bool Succeeded { get; set; }

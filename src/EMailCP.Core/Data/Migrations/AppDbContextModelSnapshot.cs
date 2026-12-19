@@ -270,6 +270,10 @@ namespace EMailCP.Core.Data.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER");
 
+                    b.Property<string>("Attachments")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("ClientName")
                         .IsRequired()
                         .HasColumnType("TEXT");

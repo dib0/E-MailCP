@@ -19,7 +19,13 @@
                         <td>@item.ClientName</td>
                         <td>@item.FromAddress</td>
                         <td>@item.Recipients</td>
-                        <td>@item.Subject</td>
+                        <td>
+                            @item.Subject
+                            @if (item.Attachments.Length > 0)
+                            {
+                                <br><span class="muted">Attached: @item.Attachments</span>
+                            }
+                        </td>
                         <td class="@(item.Succeeded ? "" : "error")">@(item.Succeeded ? "Sent." : "Not sent.") @item.Error</td>
                     </tr>
                 }

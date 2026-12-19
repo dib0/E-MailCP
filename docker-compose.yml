@@ -5,7 +5,8 @@ services:
     container_name: emailcp
     restart: unless-stopped
     environment:
-      # The address you type in the browser. Use https:// through a reverse proxy for anything but localhost.
+      # CHANGE THIS behind a reverse proxy, for example to "https://mail.example.com". It must be the exact address
+      # you type in the browser: redirects and AI clients use it.
       App__PublicUrl: "http://localhost:8080"
       # Address or range of your reverse proxy, so sign-in limits apply per visitor instead of to everyone at once.
       # App__TrustedProxies: "172.16.0.0/12"

@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Net;
 using System.Threading.RateLimiting;
 using EMailCP.Core.Data;
 using EMailCP.Web.Mcp;
@@ -137,8 +138,19 @@ public static class ServerHost
         // The public address is configuration, never something a request can influence through the Host header.
         var host = new HostString(new Uri(options.Origin).Authority);
         var scheme = new Uri(options.Origin).Scheme;
+        app.Logger.LogInformation("Public address: {Origin} (setting App__PublicUrl)", options.Origin);
         app.Use((context, next) =>
         {
+            if (IsMisconfigured(context.Request, host))
+            {
+                context.Response.StatusCode = StatusCodes.Status421MisdirectedRequest;
+                context.Response.ContentType = "text/plain; charset=utf-8";
+                return context.Response.WriteAsync(
+                    "E-MailCP is still configured for " + options.Origin + ", so it cannot be used at this address.\n"
+                    + "Set App__PublicUrl to the exact address in your browser, for example https://mail.example.com, "
+                    + "and start the container again.\n");
+            }
+
             context.Request.Scheme = scheme;
             context.Request.Host = host;
             SetSecurityHeaders(context);
@@ -163,6 +175,20 @@ public static class ServerHost
         app.MapMcp("/mcp").RequireAuthorization(OAuthSetup.McpPolicy);
         app.MapRazorPages();
     }
+
+    /// <summary>
+    /// True when a visitor from elsewhere would be redirected to "localhost", which is their own computer. The headers
+    /// are not trusted: they only decide whether this visitor gets an explanation.
+    /// </summary>
+    private static bool IsMisconfigured(HttpRequest request, HostString configured) =>
+        IsLocal(configured)
+        && !request.Path.StartsWithSegments("/health")
+        && !(IsLocal(request.Host) && IsLocal(new HostString(request.Headers["X-Forwarded-Host"].ToString())));
+
+    private static bool IsLocal(HostString host) =>
+        string.IsNullOrEmpty(host.Host)
+        || host.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase)
+        || (IPAddress.TryParse(host.Host, out var address) && IPAddress.IsLoopback(address));
 
     private static void SetSecurityHeaders(HttpContext context)
     {

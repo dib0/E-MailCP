@@ -15,10 +15,11 @@ flowchart LR
     Worker[Sync worker] --> Core
     Core --> DB[(SQLite, EF Core)]
     Worker -- "IMAP / POP3, read only" --> Mail[Mail servers]
+    Core -- "Attachments on request, read only" --> Mail
     Core -- "SMTP, only when allowed" --> Mail
 ```
 
-AI clients never cause a connection to a mailbox when reading. They read the local cache that the worker fills.
+AI clients read the local cache that the worker fills. Only downloading an attachment makes a connection to the mail server, read-only.
 
 | Project | Content |
 | --- | --- |
@@ -38,7 +39,7 @@ All times are UTC. Migrations are in `src/EMailCP.Core/Data/Migrations` and run 
 | `AspNetUserTokens` | TOTP keys | Encrypted |
 | `MailAccounts` | Server settings, interval, retention, send switch, status | Passwords encrypted |
 | `Messages` | Mail cache | Can always be rebuilt from the mail server |
-| `SentMail` | Audit of every attempt to send by an AI client | Without the text of the message |
+| `SentMail` | Audit of every attempt to send by an AI client | With the names of attachments, without their content or the text of the message |
 | `OpenIddict*` | AI clients, permissions, tokens | Only token metadata that is needed to withdraw access |
 
 The mail server is the source of truth, `Messages` is a cache. Deleting a user removes everything that belongs to that user.
@@ -57,8 +58,8 @@ Details that matter:
 
 - **Retention** uses the IMAP internal date. POP3 has no such date, so the topmost `Received` header is used, then `Date`.
 - **POP3** mail stays in the cache until it expires, also when another mail program removes it from the server.
-- **Attachments** are listed by name, type and size. IMAP attachments are not downloaded; POP3 can only transfer whole messages, of which the attachments are discarded.
-- **Large messages** (25 MB) are cached without text, long texts are cut at 200,000 characters, and at most 200 new messages per folder are fetched per check. The rest follows at the next check.
+- **Attachments** are listed by name, type and size. Their content is never stored, see below.
+- **Large messages** (over 25 MB) are cached without text, long texts are cut at 200,000 characters, and at most 200 new messages per folder are fetched per check. The rest follows at the next check.
 - **Damaged messages** are cached with a note, so they cannot block the rest of the account.
 
 ## MCP server
@@ -70,7 +71,8 @@ The endpoint is `/mcp`, with the streamable HTTP transport in stateless mode.
 | `list_accounts` | read | Accounts, ids, number of days available, whether sending is allowed |
 | `search_messages` | read | List or search, with filters and paging |
 | `get_message` | read | One message, in parts of 20,000 characters |
-| `send_message` | send | Plain text mail, also as a reply |
+| `get_attachment` | read | One attachment, downloaded from the mail server at that moment |
+| `send_message` | send | Plain text mail with attachments, also as a reply |
 
 The server is read-only unless **both** of these are true:
 
@@ -78,6 +80,14 @@ The server is read-only unless **both** of these are true:
 2. the user turned on sending for the mail account.
 
 `send_message` is hidden from the tool list as long as it cannot be used. That is presentation only: `MailSender` checks the rules again at every call. It also limits the number of recipients (25) and messages (30 per hour per account), and writes an audit record before it sends. When the mail server refuses one recipient, nobody receives the message, so a retry does not cause duplicates. Sent mail is not copied to the Sent folder, because the mailbox is never written to.
+
+### Attachments
+
+`AttachmentService` downloads one attachment at a time. The message must be in the cache of the user, so the same ownership rules apply as for reading. The message is found again by its `UIDVALIDITY` and UID (IMAP) or its UIDL (POP3). When that fails, the tool says that the message is gone; it never returns a part of another message. IMAP transfers only the requested part, POP3 the whole message.
+
+The result depends on the type: text files are returned as text in parts of 20,000 characters, PNG, JPEG, GIF and WebP as images, and everything else as an embedded binary resource. What a client can do with binary files differs per client.
+
+`send_message` accepts three kinds of attachments: `text`, `contentBase64`, and `fromMessageId` with `attachmentNumber`. The last one passes on a received file without sending its content through the model. File names lose folders and invisible characters, and the limit of 10 MB counts for all files together. Received files are not scanned for viruses.
 
 ## Signing in with OAuth
 
@@ -133,6 +143,8 @@ Set these as environment variables. A double underscore separates the section an
 | `Mail__MaxNewMessagesPerCheck` | `200` | Per folder |
 | `Mail__MaxMessageBytes` | `26214400` | Larger messages are cached without text |
 | `Mail__MaxBodyChars` | `200000` | Longer texts are cut |
+| `Mail__MaxAttachmentBytes` | `10485760` | Per download, and for all attachments of a sent message together. At most 20 MB. |
+| `Mail__MaxAttachments` | `10` | Per sent message |
 | `Mail__MaxSendsPerHour` | `30` | Per mail account |
 | `Mail__MaxRecipients` | `25` | Per message |
 
