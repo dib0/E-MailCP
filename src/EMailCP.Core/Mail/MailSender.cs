@@ -18,9 +18,7 @@ public sealed record SendRequest
     public string ClientName { get; init; } = "";
 }
 
-/// <param name="Rejected">Addresses the mail server refused while it did accept the message for the others.</param>
-public sealed record SentMessage(
-    string From, IReadOnlyList<string> Recipients, IReadOnlyList<string> Rejected, string Subject, string MessageId);
+public sealed record SentMessage(string From, IReadOnlyList<string> Recipients, string Subject, string MessageId);
 
 /// <summary>Sends plain text mail for AI clients. All rules are enforced here, whatever the caller claims.</summary>
 public sealed partial class MailSender(
@@ -59,10 +57,9 @@ public sealed partial class MailSender(
             .Select(m => m.Address).ToList();
         var logId = await RegisterAsync(userId, account, message.Subject ?? "", recipients, request.ClientName, ct);
 
-        List<string> rejected;
         try
         {
-            rejected = await TransmitAsync(account, message, ct);
+            await TransmitAsync(account, message, ct);
         }
         catch (Exception ex)
         {
@@ -72,15 +69,16 @@ public sealed partial class MailSender(
             throw new MailRuleException($"The message was not sent. {reason}");
         }
 
-        await FinishAsync(logId, true, rejected.Count == 0 ? null : $"Refused by the server: {string.Join(", ", rejected)}");
-        return new SentMessage(account.EmailAddress, recipients.Except(rejected).ToList(), rejected,
-            message.Subject ?? "", message.MessageId ?? "");
+        await FinishAsync(logId, true, null);
+        return new SentMessage(account.EmailAddress, recipients, message.Subject ?? "", message.MessageId ?? "");
     }
 
-    private async Task<List<string>> TransmitAsync(MailAccount account, MimeMessage message, CancellationToken ct)
+    private async Task TransmitAsync(MailAccount account, MimeMessage message, CancellationToken ct)
     {
         using var smtp = await connector.SmtpAsync(account, ct);
-        var result = await smtp.SendAsync(new MailKit.SendRequest(message), ct);
+
+        // With a plain SendRequest one refused recipient stops the whole message, so a retry never sends duplicates.
+        await smtp.SendAsync(new MailKit.SendRequest(message), ct);
         try
         {
             await smtp.DisconnectAsync(true, CancellationToken.None);
@@ -90,8 +88,6 @@ public sealed partial class MailSender(
             // The mail is already accepted. Reporting an error now would make the client send it twice.
             LogDisconnect(logger, ex, account.Id);
         }
-
-        return result.RejectedRecipients.Select(m => m.Address).ToList();
     }
 
     private async Task<MimeMessage> BuildAsync(MailAccount account, SendRequest request, CancellationToken ct)

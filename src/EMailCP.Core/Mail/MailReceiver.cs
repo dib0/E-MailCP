@@ -31,6 +31,7 @@ public interface IMailReceiver
 public sealed class MailReceiver(MailConnector connector, IOptions<MailOptions> options, TimeProvider time) : IMailReceiver
 {
     private const string TooLarge = "(The message is too large; its body was not downloaded.)";
+    private const string Unreadable = "(The message is damaged; its body could not be read.)";
 
     // POP3 lists are normally oldest to newest. After this many old messages in a row, the rest is older too.
     private const int Pop3OldInARow = 10;
@@ -119,23 +120,39 @@ public sealed class MailReceiver(MailConnector connector, IOptions<MailOptions> 
     private async Task<CachedMessage> ToCachedAsync(
         IMailFolder folder, string name, IMessageSummary item, CancellationToken ct)
     {
-        var part = item.TextBody ?? item.HtmlBody;
-        var body = "";
-        if (part is not null && part.Octets > _options.MaxMessageBytes)
-        {
-            body = TooLarge;
-        }
-        else if (part is not null && await folder.GetBodyPartAsync(item.UniqueId, part, ct) is TextPart text)
-        {
-            // Only the text part is downloaded; attachments stay on the server.
-            body = text.IsHtml ? HtmlToText.Convert(text.Text) : text.Text;
-        }
-
+        var body = await BodyAsync(folder, item, ct);
         var envelope = item.Envelope ?? new Envelope();
         return Build(name, Key(folder, item.UniqueId), envelope.MessageId, item.References, envelope.Subject,
             envelope.From, envelope.ReplyTo, envelope.To, envelope.Cc,
             item.InternalDate?.UtcDateTime ?? time.GetUtcNow().UtcDateTime, IsRead(item), item.Size ?? 0, body,
             item.Attachments.Select(a => Describe(a.FileName, a.ContentType.MimeType, a.Octets)));
+    }
+
+    private async Task<string> BodyAsync(IMailFolder folder, IMessageSummary item, CancellationToken ct)
+    {
+        // Only the text part is downloaded; attachments stay on the server.
+        var part = item.TextBody ?? item.HtmlBody;
+        if (part is null)
+        {
+            return "";
+        }
+
+        if (part.Octets > _options.MaxMessageBytes)
+        {
+            return TooLarge;
+        }
+
+        try
+        {
+            return await folder.GetBodyPartAsync(item.UniqueId, part, ct) is TextPart text
+                ? text.IsHtml ? HtmlToText.Convert(text.Text) : text.Text
+                : "";
+        }
+        catch (FormatException)
+        {
+            // One damaged message must not block all other mail of the account.
+            return Unreadable;
+        }
     }
 
     private async Task<FolderResult> FetchPop3Async(
@@ -152,7 +169,10 @@ public sealed class MailReceiver(MailConnector connector, IOptions<MailOptions> 
         var added = new List<CachedMessage>();
         var old = 0;
 
-        for (var i = ids.Count - 1; i >= 0 && old < Pop3OldInARow && added.Count < _options.MaxNewMessagesPerCheck; i--)
+        // A damaged message can also end the connection. What was received so far is kept; the next check continues.
+        for (var i = ids.Count - 1;
+            i >= 0 && old < Pop3OldInARow && added.Count < _options.MaxNewMessagesPerCheck && pop.IsConnected;
+            i--)
         {
             if (known.Contains(ids[i]))
             {
@@ -167,31 +187,58 @@ public sealed class MailReceiver(MailConnector connector, IOptions<MailOptions> 
                 continue;
             }
 
-            MimeMessage? message = null;
-            var headers = canPeek
-                ? await pop.GetMessageHeadersAsync(i, ct)
-                : (message = await pop.GetMessageAsync(i, ct)).Headers;
-            var received = ReceivedDate(headers, time.GetUtcNow().UtcDateTime);
-            if (received < cutoffUtc)
+            CachedMessage? cached;
+            try
             {
-                message?.Dispose();
+                cached = await DownloadAsync(pop, i, ids[i], sizes[i], canPeek, tooLarge, cutoffUtc, ct);
+            }
+            catch (Pop3ProtocolException ex) when (ex.InnerException is FormatException)
+            {
+                // Remember the damaged message, so it is not downloaded again at every check.
+                cached = Build("INBOX", ids[i], null, null, "(damaged message)", null, null, null, null,
+                    time.GetUtcNow().UtcDateTime, isRead: false, sizes[i], Unreadable, []);
+            }
+
+            if (cached is null)
+            {
                 old++;
                 continue;
             }
 
             old = 0;
-            message ??= tooLarge ? new MimeMessage(headers) : await pop.GetMessageAsync(i, ct);
-            using (message)
-            {
-                var body = tooLarge ? TooLarge : message.TextBody ?? HtmlToText.Convert(message.HtmlBody);
-                added.Add(Build("INBOX", ids[i], message.MessageId, message.References, message.Subject,
-                    message.From, message.ReplyTo, message.To, message.Cc, received, isRead: false, sizes[i], body,
-                    message.Attachments.Select(a => Describe(
-                        a.ContentDisposition?.FileName ?? a.ContentType.Name, a.ContentType.MimeType, null))));
-            }
+            added.Add(cached);
         }
 
         return new FolderResult("INBOX", added, null);
+    }
+
+    /// <summary>Returns null when the message is older than the cutoff.</summary>
+    private async Task<CachedMessage?> DownloadAsync(Pop3Client pop, int index, string uid, long size,
+        bool canPeek, bool tooLarge, DateTime cutoffUtc, CancellationToken ct)
+    {
+        MimeMessage? message = null;
+        try
+        {
+            var headers = canPeek
+                ? await pop.GetMessageHeadersAsync(index, ct)
+                : (message = await pop.GetMessageAsync(index, ct)).Headers;
+            var received = ReceivedDate(headers, time.GetUtcNow().UtcDateTime);
+            if (received < cutoffUtc)
+            {
+                return null;
+            }
+
+            message ??= tooLarge ? new MimeMessage(headers) : await pop.GetMessageAsync(index, ct);
+            var body = tooLarge ? TooLarge : message.TextBody ?? HtmlToText.Convert(message.HtmlBody);
+            return Build("INBOX", uid, message.MessageId, message.References, message.Subject,
+                message.From, message.ReplyTo, message.To, message.Cc, received, isRead: false, size, body,
+                message.Attachments.Select(a => Describe(
+                    a.ContentDisposition?.FileName ?? a.ContentType.Name, a.ContentType.MimeType, null)));
+        }
+        finally
+        {
+            message?.Dispose();
+        }
     }
 
     /// <summary>
@@ -238,6 +285,7 @@ public sealed class MailReceiver(MailConnector connector, IOptions<MailOptions> 
 
     private static string Describe(string? name, string type, uint? octets)
     {
+        type = type.ToLowerInvariant();
         var clean = string.IsNullOrWhiteSpace(name) ? "unnamed" : name.ReplaceLineEndings(" ");
         return octets is null
             ? $"{clean} ({type})"

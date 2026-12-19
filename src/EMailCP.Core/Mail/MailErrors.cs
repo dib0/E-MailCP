@@ -1,6 +1,7 @@
 using System.Net.Sockets;
 using EMailCP.Core.Security;
 using MailKit;
+using MailKit.Net.Smtp;
 using MailKit.Security;
 
 namespace EMailCP.Core.Mail;
@@ -23,6 +24,8 @@ public static class MailErrors
             SocketException or IOException => "The mail server could not be reached. Check the host name and port.",
             OperationCanceledException or TimeoutException => "The mail server did not answer in time.",
             NotSupportedException => "The mail server does not support a required feature (for example STARTTLS or UIDL).",
+            SmtpCommandException { ErrorCode: SmtpErrorCode.RecipientNotAccepted } s =>
+                $"The mail server refused the recipient {s.Mailbox?.Address}.",
             CommandException or ProtocolException => "The mail server rejected the request.",
             _ => "Unexpected error. See the server log for details.",
         };
