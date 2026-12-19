@@ -2,7 +2,7 @@
 
 [![Build](https://github.com/dib0/E-MailCP/actions/workflows/build.yml/badge.svg)](https://github.com/dib0/E-MailCP/actions/workflows/build.yml)
 
-E-MailCP is an open source, self-hosted MCP server that gives AI assistants safe access to your e-mail. Add your IMAP or POP3 accounts in a web portal, connect an assistant such as Claude, and ask questions about your recent mail.
+E-MailCP is an open source, self-hosted MCP server that gives AI assistants safe access to your e-mail. Add your IMAP or POP3 accounts in a web portal, connect an assistant such as Claude, and ask questions about your recent mail and its attachments.
 
 - **Read-only by default.** Nothing in your mailbox changes, not even the unread flag. Sending has to be allowed per mail account and per assistant.
 - **Only recent mail.** A local cache holds the last 2 days. You set the period and the check interval per account.
@@ -36,7 +36,8 @@ Open <http://localhost:8080> and sign in. To use it from other machines or with 
 ## Limitations
 
 - Outlook.com and Microsoft 365 are not supported, because they no longer accept passwords for IMAP, POP3 and SMTP.
-- Attachments are listed but cannot be opened. Mail is sent as plain text and is not copied to the Sent folder.
+- Attachments up to 10 MB can be downloaded and sent. Whether an assistant can read binary files such as PDF depends on the assistant.
+- Mail is sent as plain text and is not copied to the Sent folder.
 
 ## License
 

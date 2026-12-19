@@ -86,6 +86,9 @@ You can now ask things like:
 - "Which unread mail do I have from today, and what needs an answer?"
 - "Find the message with the invoice from this week and give me the amount."
 - "Summarise the discussion about the meeting."
+- "Open the attachment of the message from Ben and compare the prices."
+
+Your assistant gets an attachment from your mail server only when it needs it. E-MailCP does not keep a copy.
 
 ## Letting your assistant send mail
 
@@ -94,9 +97,9 @@ An assistant can only read, until you allow sending in **two** places:
 1. **For the mail account:** choose **Edit**, enter the outgoing server, and turn on **Allow AI clients to send mail from this account**.
 2. **For the assistant:** tick **Also allow sending mail** on the permission page. If the assistant is already connected, disconnect it there and connect it again.
 
-Think before you turn this on. A sent message cannot be taken back, and the text of a malicious e-mail can try to trick an assistant into sending something. Let your assistant always show you a message before it is sent.
+Think before you turn this on. A sent message cannot be taken back, and the text of a malicious e-mail can try to trick an assistant into sending something. Let your assistant always show you a message, with the names of the attachments, before it is sent.
 
-The assistant sends plain text without attachments, at most 30 messages per hour. Sent messages do not appear in the Sent folder of your mailbox, but you can see them in E-MailCP under **Sent mail**:
+The assistant sends plain text, at most 30 messages per hour. It can attach files it made itself, and pass on attachments from your recent mail, up to 10 MB per message. Sent messages do not appear in the Sent folder of your mailbox, but you can see them in E-MailCP under **Sent mail**:
 
 ![Overview of sent mail](images/activity.png)
 
@@ -114,7 +117,7 @@ Under **AI clients** you see which assistants have access. **Withdraw access** w
 
 **"The mail server refused the user name or password."** Check whether your provider needs an app password.
 
-**Can my assistant open attachments?** No. It sees the name, type and size only.
+**Can my assistant open attachments?** It can download them, up to 10 MB. Text files and images work in most assistants. Whether it can read other files, such as PDF or Word, depends on the assistant. The message must still be in your mailbox. E-MailCP does not check attachments for viruses.
 
 **Can the assistant delete or move mail?** No, E-MailCP has no function for that.
 
