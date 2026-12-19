@@ -1,0 +1,8 @@
+@page
+@model ErrorModel
+@{ ViewData["Title"] = "Error"; }
+<div class="card narrow">
+    <h1>@Model.Heading</h1>
+    <p>@Model.Explanation</p>
+    <p><a asp-page="/Index">Back to the start page</a></p>
+</div>

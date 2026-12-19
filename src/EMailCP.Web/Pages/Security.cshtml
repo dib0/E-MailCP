@@ -1,0 +1,61 @@
+@page
+@model SecurityModel
+@{ ViewData["Title"] = "Security"; }
+<h1>Security</h1>
+@* An empty summary would contain an inline style, which the content security policy blocks. *@
+@if (!ViewData.ModelState.IsValid)
+{
+    <div asp-validation-summary="All"></div>
+}
+<section class="card">
+    <h2>Two-factor authentication</h2>
+    @if (Model.TwoFactorEnabled)
+    {
+        <p><span class="badge">On</span> Signing in needs a code from your authenticator app.</p>
+        <form method="post" asp-page-handler="DisableTotp">
+            <div class="field narrow-field">
+                <label for="disable-password">Password</label>
+                <input id="disable-password" name="password" type="password" autocomplete="current-password">
+            </div>
+            <button class="danger">Turn off</button>
+        </form>
+    }
+    else if (Model.QrCode is not null)
+    {
+        <p>1. Scan this code with an authenticator app, such as Aegis, 2FAS, or Microsoft or Google Authenticator.</p>
+        <img class="qr" src="@Model.QrCode" alt="QR code with the secret key shown below">
+        <p>Or type this key: <code id="totp-key">@Model.ManualKey</code></p>
+        <p>2. Enter the code the app shows.</p>
+        <form method="post" asp-page-handler="EnableTotp">
+            <div class="field narrow-field">
+                <label for="totp-code">Code</label>
+                <input id="totp-code" name="code" class="code" inputmode="numeric" autocomplete="one-time-code" maxlength="10">
+            </div>
+            <button>Turn on</button>
+        </form>
+    }
+    else
+    {
+        <p><span class="badge off">Off</span> Protect your account with a code from an authenticator app (TOTP).</p>
+        <form method="post" asp-page-handler="SetupTotp"><button>Set up</button></form>
+    }
+</section>
+<section class="card">
+    <h2>Change password</h2>
+    <form method="post" asp-page-handler="Password">
+        <div class="field narrow-field">
+            <label for="current">Current password</label>
+            <input id="current" name="current" type="password" autocomplete="current-password">
+        </div>
+        <div class="field narrow-field">
+            <label for="replacement">New password (at least 12 characters)</label>
+            <input id="replacement" name="replacement" type="password" autocomplete="new-password">
+        </div>
+        <div class="field narrow-field">
+            <label for="repeat">Repeat new password</label>
+            <input id="repeat" name="repeat" type="password" autocomplete="new-password">
+        </div>
+        <button>Change password</button>
+    </form>
+    <p class="muted">This signs you out in other browsers. Connected AI clients keep their access; withdraw that under AI clients.</p>
+</section>

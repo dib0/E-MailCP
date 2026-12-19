@@ -1,0 +1,52 @@
+@page
+@model IndexModel
+@{ ViewData["Title"] = "Accounts"; }
+<div class="row title">
+    <h1 class="grow">Mail accounts</h1>
+    <a class="button" asp-page="/Accounts/Edit">Add account</a>
+</div>
+@if (Model.Accounts.Count == 0)
+{
+    <div class="card">
+        <h2>No accounts yet</h2>
+        <p>Add a mail account to make its recent mail available to your AI assistant.</p>
+    </div>
+}
+@foreach (var account in Model.Accounts)
+{
+    <section class="card">
+        <div class="row">
+            <div class="grow">
+                <h2>@account.DisplayName</h2>
+                <span class="muted">@account.EmailAddress, @(account.Protocol == IncomingProtocol.Pop3 ? "POP3" : "IMAP")</span>
+            </div>
+            @if (!account.IsEnabled)
+            {
+                <span class="badge off">Paused</span>
+            }
+            <span class="badge @(account.SendEnabled ? "off" : "")">@(account.SendEnabled ? "AI can read and send" : "AI can only read")</span>
+        </div>
+        <p>
+            @Model.Counts.GetValueOrDefault(account.Id) messages in the cache, kept for @account.RetentionDays @(account.RetentionDays == 1 ? "day" : "days").
+            Checked every @account.CheckIntervalMinutes @(account.CheckIntervalMinutes == 1 ? "minute" : "minutes").
+            <span class="muted">Last check: @Model.When(account.LastCheckUtc).</span>
+        </p>
+        @if (account.LastError is not null)
+        {
+            <p class="error">@account.LastError</p>
+        }
+        <div class="row">
+            <form method="post" asp-page-handler="Check" asp-route-id="@account.Id"><button class="secondary">Check now</button></form>
+            <a class="button secondary" asp-page="/Accounts/Edit" asp-route-id="@account.Id">Edit</a>
+            <form method="post" asp-page-handler="Delete" asp-route-id="@account.Id"
+                  data-confirm="Remove @account.DisplayName and its cached mail? Nothing changes on the mail server.">
+                <button class="danger">Remove</button>
+            </form>
+        </div>
+    </section>
+}
+<section class="card">
+    <h2>Connect an AI assistant</h2>
+    <p>Add this address as a remote MCP server (custom connector). You will be asked to sign in here and give permission.</p>
+    <p><code>@Model.McpUrl</code></p>
+</section>

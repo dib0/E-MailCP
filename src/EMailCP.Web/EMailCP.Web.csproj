@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <!-- One executable: "emailcp" starts the server, "emailcp user add ..." runs a command. -->
+    <AssemblyName>emailcp</AssemblyName>
+    <RootNamespace>EMailCP.Web</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="EMailCP.Tests" />
+    <ProjectReference Include="..\EMailCP.Core\EMailCP.Core.csproj" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" PrivateAssets="all" />
+    <PackageReference Include="ModelContextProtocol.AspNetCore" />
+    <PackageReference Include="OpenIddict.AspNetCore" />
+    <PackageReference Include="QRCoder" />
+    <PackageReference Include="System.CommandLine" />
+  </ItemGroup>
+</Project>

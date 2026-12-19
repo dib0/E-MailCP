@@ -1,0 +1,20 @@
+@page
+@model AppsModel
+@{ ViewData["Title"] = "AI clients"; }
+<h1>Connected AI clients</h1>
+@if (Model.Clients.Count == 0)
+{
+    <div class="card"><p>No AI client has access to your mail.</p></div>
+}
+@foreach (var client in Model.Clients)
+{
+    <section class="card row">
+        <div class="grow">
+            <h2>@client.Name</h2>
+            <span class="muted">Access since @client.Since.ToString("yyyy-MM-dd HH:mm") UTC</span>
+        </div>
+        <span class="badge @(client.CanSend ? "off" : "")">@(client.CanSend ? "Read and send" : "Read only")</span>
+        <form method="post" asp-page-handler="Revoke" asp-route-id="@client.ApplicationId"><button class="danger">Withdraw access</button></form>
+    </section>
+}
+<p class="muted">Withdrawing access works immediately. Sending also needs permission for each mail account.</p>

@@ -1,0 +1,215 @@
+using EMailCP.Core.Data;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using MimeKit;
+
+namespace EMailCP.Core.Mail;
+
+public sealed record SendRequest
+{
+    public required Guid AccountId { get; init; }
+    public IReadOnlyList<string> To { get; init; } = [];
+    public IReadOnlyList<string> Cc { get; init; } = [];
+    public IReadOnlyList<string> Bcc { get; init; } = [];
+    public string? Subject { get; init; }
+    public required string Body { get; init; }
+    public Guid? ReplyToMessageId { get; init; }
+    public string ClientName { get; init; } = "";
+}
+
+public sealed record SentMessage(string From, IReadOnlyList<string> Recipients, string Subject, string MessageId);
+
+/// <summary>Sends plain text mail for AI clients. All rules are enforced here, whatever the caller claims.</summary>
+public sealed partial class MailSender(
+    AppDbContext db,
+    MailConnector connector,
+    IOptions<MailOptions> options,
+    TimeProvider time,
+    ILogger<MailSender> logger)
+{
+    private const int MaxSubjectLength = 500;
+
+    // Serialises "count, then register", so parallel calls cannot slip past the hourly limit.
+    private static readonly SemaphoreSlim RegisterLock = new(1);
+
+    private readonly MailOptions _options = options.Value;
+
+    /// <summary>True when the user allows sending for at least one active account.</summary>
+    public Task<bool> AnySendableAsync(Guid userId, CancellationToken ct) =>
+        db.MailAccounts.AnyAsync(a => a.UserId == userId && a.IsEnabled && a.SendEnabled, ct);
+
+    /// <exception cref="MailRuleException">The request is refused or the mail server did not accept it.</exception>
+    public async Task<SentMessage> SendAsync(Guid userId, SendRequest request, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        var account = await db.MailAccounts.AsNoTracking()
+            .FirstOrDefaultAsync(a => a.Id == request.AccountId && a.UserId == userId && a.IsEnabled, ct)
+            ?? throw new MailRuleException("Unknown mail account.");
+        if (!account.SendEnabled)
+        {
+            throw new MailRuleException("Sending is turned off for this account. The user can turn it on in the portal.");
+        }
+
+        using var message = await BuildAsync(account, request, ct);
+        var recipients = message.To.Mailboxes.Concat(message.Cc.Mailboxes).Concat(message.Bcc.Mailboxes)
+            .Select(m => m.Address).ToList();
+        var logId = await RegisterAsync(userId, account, message.Subject ?? "", recipients, request.ClientName, ct);
+
+        try
+        {
+            await TransmitAsync(account, message, ct);
+        }
+        catch (Exception ex)
+        {
+            LogFailed(logger, ex, account.Id);
+            var reason = MailErrors.Describe(ex);
+            await FinishAsync(logId, false, reason);
+            throw new MailRuleException($"The message was not sent. {reason}");
+        }
+
+        await FinishAsync(logId, true, null);
+        return new SentMessage(account.EmailAddress, recipients, message.Subject ?? "", message.MessageId ?? "");
+    }
+
+    private async Task TransmitAsync(MailAccount account, MimeMessage message, CancellationToken ct)
+    {
+        using var smtp = await connector.SmtpAsync(account, ct);
+
+        // With a plain SendRequest one refused recipient stops the whole message, so a retry never sends duplicates.
+        await smtp.SendAsync(new MailKit.SendRequest(message), ct);
+        try
+        {
+            await smtp.DisconnectAsync(true, CancellationToken.None);
+        }
+        catch (Exception ex) when (ex is IOException or MailKit.ProtocolException or MailKit.CommandException)
+        {
+            // The mail is already accepted. Reporting an error now would make the client send it twice.
+            LogDisconnect(logger, ex, account.Id);
+        }
+    }
+
+    private async Task<MimeMessage> BuildAsync(MailAccount account, SendRequest request, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(request.Body) || request.Body.Length > _options.MaxBodyChars)
+        {
+            throw new MailRuleException($"The body must have between 1 and {_options.MaxBodyChars} characters.");
+        }
+
+        var message = new MimeMessage();
+        try
+        {
+            message.From.Add(new MailboxAddress(account.DisplayName, account.EmailAddress));
+            AddRecipients(message.To, request.To);
+            AddRecipients(message.Cc, request.Cc);
+            AddRecipients(message.Bcc, request.Bcc);
+            var count = message.To.Count + message.Cc.Count + message.Bcc.Count;
+            if (count == 0 || count > _options.MaxRecipients)
+            {
+                throw new MailRuleException($"Give between 1 and {_options.MaxRecipients} recipients.");
+            }
+
+            var subject = (request.Subject ?? "").ReplaceLineEndings(" ").Trim();
+            if (request.ReplyToMessageId is { } replyTo)
+            {
+                var original = await db.Messages.AsNoTracking()
+                    .FirstOrDefaultAsync(m => m.Id == replyTo && m.MailAccountId == account.Id, ct)
+                    ?? throw new MailRuleException("The message to reply to is not in the cache of this account.");
+                if (!string.IsNullOrEmpty(original.InternetMessageId))
+                {
+                    message.InReplyTo = original.InternetMessageId;
+                    message.References.AddRange((original.References ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries));
+                    message.References.Add(original.InternetMessageId);
+                }
+
+                if (subject.Length == 0)
+                {
+                    subject = original.Subject.StartsWith("Re:", StringComparison.OrdinalIgnoreCase)
+                        ? original.Subject
+                        : $"Re: {original.Subject}";
+                }
+            }
+
+            if (subject.Length is 0 or > MaxSubjectLength)
+            {
+                throw new MailRuleException($"The subject must have between 1 and {MaxSubjectLength} characters.");
+            }
+
+            message.Subject = subject;
+            message.Date = time.GetUtcNow();
+            message.Body = new TextPart("plain") { Text = request.Body };
+            return message;
+        }
+        catch
+        {
+            message.Dispose();
+            throw;
+        }
+    }
+
+    private static void AddRecipients(InternetAddressList list, IReadOnlyList<string>? addresses)
+    {
+        foreach (var address in addresses ?? [])
+        {
+            if (string.IsNullOrWhiteSpace(address)
+                || address.AsSpan().ContainsAny('\r', '\n')
+                || !MailboxAddress.TryParse(address, out var mailbox)
+                || mailbox.Address.IndexOf('@', StringComparison.Ordinal) <= 0
+                || mailbox.Address.EndsWith('@'))
+            {
+                throw new MailRuleException("One of the recipients is not a valid e-mail address.");
+            }
+
+            list.Add(mailbox);
+        }
+    }
+
+    /// <summary>Writes the audit record before sending, so an attempt is on file even if the server crashes halfway.</summary>
+    private async Task<long> RegisterAsync(Guid userId, MailAccount account, string subject,
+        List<string> recipients, string clientName, CancellationToken ct)
+    {
+        await RegisterLock.WaitAsync(ct);
+        try
+        {
+            var now = time.GetUtcNow().UtcDateTime;
+            var hourAgo = now.AddHours(-1);
+            if (await db.SentMail.CountAsync(s => s.MailAccountId == account.Id && s.CreatedUtc > hourAgo, ct)
+                >= _options.MaxSendsPerHour)
+            {
+                throw new MailRuleException($"The limit of {_options.MaxSendsPerHour} messages per hour is reached.");
+            }
+
+            var log = new SentMailLog
+            {
+                UserId = userId,
+                MailAccountId = account.Id,
+                FromAddress = account.EmailAddress,
+                Recipients = string.Join(", ", recipients),
+                Subject = subject,
+                ClientName = clientName,
+                CreatedUtc = now,
+                Error = "Interrupted before the result was known.",
+            };
+            db.SentMail.Add(log);
+            await db.SaveChangesAsync(ct);
+            return log.Id;
+        }
+        finally
+        {
+            RegisterLock.Release();
+        }
+    }
+
+    // No cancellation here: the outcome must be recorded even when the client has gone away.
+    private Task<int> FinishAsync(long id, bool succeeded, string? error) =>
+        db.SentMail.Where(s => s.Id == id).ExecuteUpdateAsync(s => s
+            .SetProperty(l => l.Succeeded, succeeded)
+            .SetProperty(l => l.Error, error), CancellationToken.None);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Sending from mail account {AccountId} failed")]
+    private static partial void LogFailed(ILogger logger, Exception exception, Guid accountId);
+
+    [LoggerMessage(Level = LogLevel.Debug, Message = "SMTP server of account {AccountId} closed the connection early")]
+    private static partial void LogDisconnect(ILogger logger, Exception exception, Guid accountId);
+}

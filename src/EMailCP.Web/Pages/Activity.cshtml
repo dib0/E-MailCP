@@ -1,0 +1,30 @@
+@page
+@model ActivityModel
+@{ ViewData["Title"] = "Sent mail"; }
+<h1>Mail sent by AI clients</h1>
+<div class="card scroll">
+    @if (Model.Items.Count == 0)
+    {
+        <p>No AI client has tried to send mail.</p>
+    }
+    else
+    {
+        <table>
+            <thead><tr><th>Time (UTC)</th><th>Client</th><th>From</th><th>To</th><th>Subject</th><th>Result</th></tr></thead>
+            <tbody>
+                @foreach (var item in Model.Items)
+                {
+                    <tr>
+                        <td class="time">@item.CreatedUtc.ToString("yyyy-MM-dd HH:mm")</td>
+                        <td>@item.ClientName</td>
+                        <td>@item.FromAddress</td>
+                        <td>@item.Recipients</td>
+                        <td>@item.Subject</td>
+                        <td class="@(item.Succeeded ? "" : "error")">@(item.Succeeded ? "Sent." : "Not sent.") @item.Error</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    }
+</div>
+<p class="muted">The latest 100 attempts. The text of the messages is not stored here.</p>

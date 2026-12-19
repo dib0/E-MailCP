@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/EMailCP.Core/EMailCP.Core.csproj" />
+    <Project Path="src/EMailCP.Web/EMailCP.Web.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/EMailCP.Tests/EMailCP.Tests.csproj" />
+  </Folder>
+</Solution>

@@ -1,0 +1,77 @@
+using System.Runtime.CompilerServices;
+using EMailCP.Core.Data;
+using EMailCP.Core.Mail;
+using EMailCP.Core.Security;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+
+[assembly: InternalsVisibleTo("EMailCP.Tests")]
+
+namespace EMailCP.Core;
+
+public static class CoreServices
+{
+    /// <summary>Everything the server and the command line share. The caller adds data protection.</summary>
+    public static IServiceCollection AddEMailCPCore(
+        this IServiceCollection services, IConfiguration configuration, string databasePath)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(configuration);
+        ArgumentException.ThrowIfNullOrWhiteSpace(databasePath);
+
+        var connection = new SqliteConnectionStringBuilder { DataSource = databasePath, ForeignKeys = true }.ToString();
+        services.AddDbContext<AppDbContext>(o => o.UseSqlite(connection));
+        services.AddSingleton(TimeProvider.System);
+        services.AddOptions<MailOptions>().Bind(configuration.GetSection(MailOptions.Section))
+            .ValidateDataAnnotations().ValidateOnStart();
+
+        services.AddSingleton<ISecretProtector, SecretProtector>();
+        services.AddSingleton<SyncLocks>();
+        services.AddScoped<MailConnector>();
+        services.AddScoped<IMailReceiver, MailReceiver>();
+        services.AddScoped<MailSyncService>();
+        services.AddScoped<MailAccountService>();
+        services.AddScoped<MailQueryService>();
+        services.AddScoped<MailSender>();
+        services.AddScoped<UserAdminService>();
+
+        // Registered before Identity, which only adds a hasher when there is none yet.
+        services.AddScoped<IPasswordHasher<AppUser>, Argon2PasswordHasher>();
+        services.AddIdentityCore<AppUser>(o =>
+            {
+                // Length beats composition rules (NIST SP 800-63B).
+                o.Password.RequiredLength = 12;
+                o.Password.RequiredUniqueChars = 4;
+                o.Password.RequireDigit = false;
+                o.Password.RequireLowercase = false;
+                o.Password.RequireUppercase = false;
+                o.Password.RequireNonAlphanumeric = false;
+
+                // The rate limit per IP address handles guessing. This account-wide lock is a second line, set high
+                // enough that a stranger cannot easily lock the real user out.
+                o.Lockout.MaxFailedAccessAttempts = 20;
+                o.Lockout.DefaultLockoutTimeSpan = TimeSpan.FromMinutes(15);
+            })
+            .AddUserStore<AppUserStore>()
+            .AddTokenProvider<TotpTokenProvider>(TokenOptions.DefaultAuthenticatorProvider)
+            .AddPasswordValidator<PasswordLengthValidator>();
+
+        services.AddOpenIddict().AddCore(o => o.UseEntityFrameworkCore().UseDbContext<AppDbContext>());
+        return services;
+    }
+
+    private sealed class PasswordLengthValidator : IPasswordValidator<AppUser>
+    {
+        public Task<IdentityResult> ValidateAsync(UserManager<AppUser> manager, AppUser user, string? password) =>
+            Task.FromResult(password?.Length > Argon2PasswordHasher.MaxPasswordLength
+                ? IdentityResult.Failed(new IdentityError
+                {
+                    Code = "PasswordTooLong",
+                    Description = $"Passwords must be at most {Argon2PasswordHasher.MaxPasswordLength} characters.",
+                })
+                : IdentityResult.Success);
+    }
+}
