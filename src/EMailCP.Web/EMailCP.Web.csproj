@@ -5,6 +5,7 @@
     <RootNamespace>EMailCP.Web</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="EMailCP.Tests" />
     <ProjectReference Include="..\EMailCP.Core\EMailCP.Core.csproj" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Design" PrivateAssets="all" />
     <PackageReference Include="ModelContextProtocol.AspNetCore" />

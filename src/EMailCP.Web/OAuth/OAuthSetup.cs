@@ -33,6 +33,9 @@ public static class OAuthSetup
 
                 // Only the code flow with PKCE. Refresh tokens are single use (OpenIddict's default).
                 o.AllowAuthorizationCodeFlow().RequireProofKeyForCodeExchange().AllowRefreshTokenFlow();
+
+                // The "plain" method shows the secret in the browser address, which defeats the purpose of PKCE.
+                o.Configure(c => c.CodeChallengeMethods.Remove(CodeChallengeMethods.Plain));
                 o.SetAccessTokenLifetime(TimeSpan.FromHours(1)).SetRefreshTokenLifetime(TimeSpan.FromDays(30));
                 o.RegisterScopes(ReadScope, SendScope, Scopes.OfflineAccess);
 
@@ -74,7 +77,9 @@ public static class OAuthSetup
             {
                 Resource = options.McpUrl,
                 ResourceName = "E-MailCP",
-                AuthorizationServers = { options.Origin },
+
+                // With the slash: clients compare this with the issuer, character by character (RFC 8414).
+                AuthorizationServers = { options.Origin + "/" },
                 ScopesSupported = [ReadScope, SendScope],
                 BearerMethodsSupported = ["header"],
             };

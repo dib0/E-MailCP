@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Mvc;
 
 namespace EMailCP.Web;
 
@@ -74,6 +75,7 @@ public static class ServerHost
             o.Cookie.SecurePolicy = secure;
             o.Cookie.SameSite = SameSiteMode.Strict;
         });
+        services.Configure<CookieTempDataProviderOptions>(o => o.Cookie.SecurePolicy = secure);
         services.AddRazorPages(o =>
         {
             o.Conventions.AuthorizeFolder("/");
@@ -85,8 +87,12 @@ public static class ServerHost
         services.Configure<ForwardedHeadersOptions>(o =>
         {
             // Scheme and host come from PublicUrl; only the client address is taken from the proxy.
-            o.ForwardedHeaders = ForwardedHeaders.XForwardedFor;
-            foreach (var network in options.ProxyNetworks)
+            // Only configured proxies count. With an empty list ASP.NET would believe everyone, so then it is off.
+            var proxies = options.ProxyNetworks;
+            o.ForwardedHeaders = proxies.Count > 0 ? ForwardedHeaders.XForwardedFor : ForwardedHeaders.None;
+            o.KnownIPNetworks.Clear();
+            o.KnownProxies.Clear();
+            foreach (var network in proxies)
             {
                 o.KnownIPNetworks.Add(network);
             }

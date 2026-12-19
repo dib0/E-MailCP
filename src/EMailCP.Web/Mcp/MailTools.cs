@@ -33,8 +33,7 @@ public sealed class MailTools(MailQueryService query, MailSender sender, IOpenId
         string To, string Cc, string Subject, string ReceivedUtc, bool IsRead, IReadOnlyList<string> Attachments,
         string Body, int BodyOffset, int? NextBodyOffset, bool BodyTruncatedInCache);
 
-    public sealed record SendReport(
-        string From, IReadOnlyList<string> SentTo, IReadOnlyList<string> RefusedByServer, string Subject);
+    public sealed record SendReport(string From, IReadOnlyList<string> SentTo, string Subject);
 
     [McpServerTool(Name = "list_accounts", Title = "List mail accounts", ReadOnly = true, Idempotent = true, OpenWorld = false)]
     [Description("Lists the user's mail accounts, with their ids, how many days of mail are available and whether sending is allowed.")]
@@ -129,7 +128,7 @@ public sealed class MailTools(MailQueryService query, MailSender sender, IOpenId
                     ? null : ParseId(replyToMessageId, nameof(replyToMessageId)),
                 ClientName = await ClientNameAsync(user, ct),
             }, ct);
-            return new SendReport(sent.From, sent.Recipients, sent.Rejected, sent.Subject);
+            return new SendReport(sent.From, sent.Recipients, sent.Subject);
         }
         catch (MailRuleException ex)
         {
