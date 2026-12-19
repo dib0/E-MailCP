@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Microsoft.AspNetCore.Mvc;
 using OpenIddict.Abstractions;
 using static OpenIddict.Abstractions.OpenIddictConstants;
 
@@ -199,7 +200,7 @@ public static class ClientRegistrationEndpoint
                 {
                     request = await http.ReadFromJsonAsync<ClientRegistration.Request>(ct);
                 }
-                catch (JsonException)
+                catch (Exception ex) when (ex is JsonException or BadHttpRequestException)
                 {
                     // Handled below, together with a missing body.
                 }
@@ -215,5 +216,5 @@ public static class ClientRegistrationEndpoint
             return response is null
                 ? Results.Json(failure, statusCode: StatusCodes.Status400BadRequest)
                 : Results.Json(response, statusCode: StatusCodes.Status201Created);
-        }).AllowAnonymous();
+        }).AllowAnonymous().WithMetadata(new RequestSizeLimitAttribute(MaxBodyBytes));
 }

@@ -1,4 +1,5 @@
 using EMailCP.Core.Data;
+using EMailCP.Core.Security;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
@@ -6,7 +7,8 @@ using QRCoder;
 
 namespace EMailCP.Web.Pages;
 
-public sealed class SecurityModel(UserManager<AppUser> users, SignInManager<AppUser> signIn) : PageModel
+public sealed class SecurityModel(UserManager<AppUser> users, SignInManager<AppUser> signIn,
+    UserAdminService admin, SignInThrottle throttle) : PageModel
 {
     public bool TwoFactorEnabled { get; private set; }
     public string? QrCode { get; private set; }
@@ -57,7 +59,8 @@ public sealed class SecurityModel(UserManager<AppUser> users, SignInManager<AppU
         return RedirectToPage();
     }
 
-    public async Task<IActionResult> OnPostPasswordAsync(string? current, string? replacement, string? repeat)
+    public async Task<IActionResult> OnPostPasswordAsync(
+        string? current, string? replacement, string? repeat, bool disconnect)
     {
         var user = await CurrentAsync();
         if (string.IsNullOrEmpty(replacement) || replacement != repeat)
@@ -76,6 +79,12 @@ public sealed class SecurityModel(UserManager<AppUser> users, SignInManager<AppU
             return await FailAsync(user, string.Join(' ', result.Errors.Select(e => e.Description)));
         }
 
+        if (disconnect)
+        {
+            // Somebody who had the password may have connected a client of their own.
+            await admin.RevokeClientsAsync(user);
+        }
+
         await signIn.RefreshSignInAsync(user);
         TempData["Message"] = "Your password has been changed.";
         return RedirectToPage();
@@ -84,6 +93,7 @@ public sealed class SecurityModel(UserManager<AppUser> users, SignInManager<AppU
     /// <summary>Counts failures like the login page does, so an open session cannot be used to guess the password.</summary>
     private async Task<bool> ConfirmPasswordAsync(AppUser user, string? password) =>
         !string.IsNullOrEmpty(password)
+        && throttle.TryEnter(HttpContext, "confirm", user.UserName)
         && (await signIn.CheckPasswordSignInAsync(user, password, lockoutOnFailure: true)).Succeeded;
 
     private async Task<IActionResult> FailAsync(AppUser user, string message, bool setup = false)

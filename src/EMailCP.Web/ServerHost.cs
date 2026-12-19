@@ -15,6 +15,9 @@ namespace EMailCP.Web;
 
 public static class ServerHost
 {
+    // Attachments arrive as base64; this fits the highest value of Mail__MaxAttachmentBytes.
+    private const int MaxMcpRequestBytes = 30 * 1024 * 1024;
+
     public static async Task<WebApplication> BuildAsync(string[] args)
     {
         var builder = WebApplication.CreateBuilder(args);
@@ -23,6 +26,8 @@ public static class ServerHost
         builder.WebHost.ConfigureKestrel(k =>
         {
             k.AddServerHeader = false;
+
+            // Enough for every form. Only the MCP endpoint accepts more, after checking the token.
             k.Limits.MaxRequestBodySize = 2 * 1024 * 1024;
         });
         builder.Services.AddShared(builder.Configuration, options);
@@ -99,6 +104,7 @@ public static class ServerHost
             }
         });
 
+        services.AddSingleton<SignInThrottle>();
         services.AddRateLimiter(o =>
         {
             o.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
@@ -127,12 +133,24 @@ public static class ServerHost
         }
 
         return RateLimitPartition.GetFixedWindowLimiter(
-            string.Create(CultureInfo.InvariantCulture, $"{name}:{context.Connection.RemoteIpAddress}"),
+            string.Create(CultureInfo.InvariantCulture, $"{name}:{ClientAddress.Of(context.Connection.RemoteIpAddress)}"),
             _ => new FixedWindowRateLimiterOptions { PermitLimit = limit, Window = window });
     }
 
     private static void Configure(WebApplication app, AppOptions options)
     {
+        var checkProxy = options.ProxyNetworks.Count == 0 ? 1 : 0;
+        app.Use((context, next) =>
+        {
+            if (Volatile.Read(ref checkProxy) == 1 && context.Request.Headers.ContainsKey("X-Forwarded-For")
+                && Interlocked.Exchange(ref checkProxy, 0) == 1)
+            {
+                app.Logger.LogWarning("There is a reverse proxy, but App__TrustedProxies is not set. All visitors now "
+                    + "share one sign-in limit, so one visitor can block the others.");
+            }
+
+            return next(context);
+        });
         app.UseForwardedHeaders();
 
         // The public address is configuration, never something a request can influence through the Host header.
@@ -141,6 +159,7 @@ public static class ServerHost
         app.Logger.LogInformation("Public address: {Origin} (setting App__PublicUrl)", options.Origin);
         app.Use((context, next) =>
         {
+            SetSecurityHeaders(context);
             if (IsMisconfigured(context.Request, host))
             {
                 context.Response.StatusCode = StatusCodes.Status421MisdirectedRequest;
@@ -153,7 +172,6 @@ public static class ServerHost
 
             context.Request.Scheme = scheme;
             context.Request.Host = host;
-            SetSecurityHeaders(context);
             return next(context);
         });
 
@@ -172,7 +190,8 @@ public static class ServerHost
 
         app.MapHealthChecks("/health").AllowAnonymous();
         app.MapClientRegistration();
-        app.MapMcp("/mcp").RequireAuthorization(OAuthSetup.McpPolicy);
+        app.MapMcp("/mcp").RequireAuthorization(OAuthSetup.McpPolicy)
+            .WithMetadata(new RequestSizeLimitAttribute(MaxMcpRequestBytes));
         app.MapRazorPages();
     }
 
@@ -192,20 +211,28 @@ public static class ServerHost
 
     private static void SetSecurityHeaders(HttpContext context)
     {
-        var headers = context.Response.Headers;
-
         // The consent form is answered with a redirect to the AI client. Browsers apply form-action to that redirect
         // too, so it is left out there; OpenIddict has already checked the target.
         var formAction = context.Request.Path.StartsWithSegments("/connect") ? "" : " form-action 'self';";
-        headers.ContentSecurityPolicy =
+        var policy =
             "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self';"
             + formAction + " base-uri 'none'; frame-ancestors 'none'";
-        headers.XContentTypeOptions = "nosniff";
-        headers.XFrameOptions = "DENY";
-        headers["Referrer-Policy"] = "no-referrer";
-        if (!Path.HasExtension(context.Request.Path))
+        var isPage = !Path.HasExtension(context.Request.Path);
+
+        // At the last moment, because the error handler removes all headers that were set before.
+        context.Response.OnStarting(() =>
         {
-            headers.CacheControl = "no-cache, no-store";
-        }
+            var headers = context.Response.Headers;
+            headers.ContentSecurityPolicy = policy;
+            headers.XContentTypeOptions = "nosniff";
+            headers.XFrameOptions = "DENY";
+            headers["Referrer-Policy"] = "no-referrer";
+            if (isPage)
+            {
+                headers.CacheControl = "no-cache, no-store";
+            }
+
+            return Task.CompletedTask;
+        });
     }
 }

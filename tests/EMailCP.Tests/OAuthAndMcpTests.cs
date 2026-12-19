@@ -308,6 +308,14 @@ public sealed class OAuthTests
         Assert.Equal(HttpStatusCode.BadRequest, again.StatusCode);
     }
 
+    [Theory]
+    [InlineData("https://cl\u0430ude.ai/cb", "https://xn--clude-5ve.ai")]
+    [InlineData("https://ai.example.com:8443/cb", "https://ai.example.com:8443")]
+    [InlineData("http://[::1]:99/cb", "http://[::1]:99")]
+    [InlineData("cursor://callback/x", "cursor://callback")]
+    public void Consent_page_shows_look_alike_domains_for_what_they_are(string redirect, string shown) =>
+        Assert.Equal(shown, EMailCP.Web.Pages.Connect.AuthorizeModel.Readable(new Uri(redirect)));
+
     [Fact]
     public async Task User_decides()
     {

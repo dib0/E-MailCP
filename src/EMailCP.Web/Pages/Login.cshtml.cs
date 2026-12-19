@@ -8,7 +8,8 @@ using Microsoft.AspNetCore.Mvc.RazorPages;
 namespace EMailCP.Web.Pages;
 
 public sealed class LoginModel(
-    SignInManager<AppUser> signIn, UserManager<AppUser> users, IPasswordHasher<AppUser> hasher) : PageModel
+    SignInManager<AppUser> signIn, UserManager<AppUser> users, IPasswordHasher<AppUser> hasher,
+    SignInThrottle throttle) : PageModel
 {
     // One message for every cause, so nobody can find out which user names exist.
     private const string Refused = "The user name or password is not correct, or the account is blocked.";
@@ -31,6 +32,13 @@ public sealed class LoginModel(
             return Page();
         }
 
+        // The same for existing and unknown names, so this gives nothing away either.
+        if (!throttle.TryEnter(HttpContext, "password", UserName))
+        {
+            ModelState.AddModelError("", SignInThrottle.Message);
+            return Page();
+        }
+
         var user = await users.FindByNameAsync(UserName);
         if (user is null)
         {
@@ -48,6 +56,12 @@ public sealed class LoginModel(
 
         if (!result.Succeeded)
         {
+            if (result.IsLockedOut || result.IsNotAllowed)
+            {
+                // Refused without looking at the password, which would be noticeably faster.
+                hasher.HashPassword(user, Password);
+            }
+
             ModelState.AddModelError("", Refused);
             return Page();
         }

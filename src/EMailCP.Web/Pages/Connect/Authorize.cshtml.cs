@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Globalization;
 using System.Security.Claims;
 using EMailCP.Web.OAuth;
 using Microsoft.AspNetCore;
@@ -36,7 +37,7 @@ public sealed class AuthorizeModel(
         var client = await ClientAsync(request, ct);
         ClientName = await applications.GetDisplayNameAsync(client, ct) ?? "Unnamed client";
         RedirectTarget = Uri.TryCreate(request.RedirectUri, UriKind.Absolute, out var uri)
-            ? uri.GetLeftPart(UriPartial.Authority)
+            ? Readable(uri)
             : "";
         WantsToSend = WantsSend(request);
         Parameters = request.GetParameters()
@@ -75,6 +76,12 @@ public sealed class AuthorizeModel(
         identity.SetDestinations(static _ => [Destinations.AccessToken]);
         return SignIn(new ClaimsPrincipal(identity), OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
     }
+
+    /// <summary>International names in their xn-- form, because some letters look exactly like others.</summary>
+    internal static string Readable(Uri uri) =>
+        uri.HostNameType == UriHostNameType.Dns
+            ? $"{uri.Scheme}://{uri.IdnHost}{(uri.IsDefaultPort ? "" : ":" + uri.Port.ToString(CultureInfo.InvariantCulture))}"
+            : uri.GetLeftPart(UriPartial.Authority);
 
     private OpenIddictRequest Current() =>
         HttpContext.GetOpenIddictServerRequest() ?? throw new InvalidOperationException("Not an OAuth request.");

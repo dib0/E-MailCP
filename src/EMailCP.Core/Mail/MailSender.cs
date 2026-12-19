@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using MimeKit;
+using MimeKit.Utils;
 
 namespace EMailCP.Core.Mail;
 
@@ -42,6 +43,7 @@ public sealed partial class MailSender(
     ILogger<MailSender> logger)
 {
     private const int MaxSubjectLength = 500;
+    private const int MaxReferences = 50;
 
     // Serialises "count, then register", so parallel calls cannot slip past the hourly limit.
     private static readonly SemaphoreSlim RegisterLock = new(1);
@@ -130,11 +132,11 @@ public sealed partial class MailSender(
                 var original = await db.Messages.AsNoTracking()
                     .FirstOrDefaultAsync(m => m.Id == replyTo && m.MailAccountId == account.Id, ct)
                     ?? throw new MailRuleException("The message to reply to is not in the cache of this account.");
-                if (!string.IsNullOrEmpty(original.InternetMessageId))
+                if (IsSafeId(original.InternetMessageId))
                 {
                     message.InReplyTo = original.InternetMessageId;
-                    message.References.AddRange((original.References ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries));
-                    message.References.Add(original.InternetMessageId);
+                    message.References.AddRange((original.References ?? "").Split(' ').Where(IsSafeId).TakeLast(MaxReferences));
+                    message.References.Add(original.InternetMessageId!);
                 }
 
                 if (subject.Length == 0)
@@ -161,6 +163,12 @@ public sealed partial class MailSender(
             throw;
         }
     }
+
+    /// <summary>Ids come from received mail. Anything unusual could break out of the header of the reply.</summary>
+    private static bool IsSafeId(string? id) =>
+        id is { Length: > 0 and <= 500 }
+        && id.All(c => c is > ' ' and <= '~' and not ('<' or '>'))
+        && MimeUtils.ParseMessageId($"<{id}>") == id;
 
     private async Task<MimeEntity> BodyAsync(Guid userId, SendRequest request, CancellationToken ct)
     {
