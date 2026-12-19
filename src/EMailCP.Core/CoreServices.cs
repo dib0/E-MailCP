@@ -55,9 +55,9 @@ public static class CoreServices
                 o.Password.RequireUppercase = false;
                 o.Password.RequireNonAlphanumeric = false;
 
-                // The rate limit per IP address handles guessing. This account-wide lock is a second line, set high
-                // enough that a stranger cannot easily lock the real user out.
-                o.Lockout.MaxFailedAccessAttempts = 20;
+                // SignInThrottle handles guessing per address. This account-wide lock is a second line against many
+                // addresses at once, set high enough that a stranger cannot easily lock the real user out.
+                o.Lockout.MaxFailedAccessAttempts = 100;
                 o.Lockout.DefaultLockoutTimeSpan = TimeSpan.FromMinutes(15);
             })
             .AddUserStore<AppUserStore>()

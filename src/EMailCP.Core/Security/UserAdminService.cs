@@ -70,8 +70,10 @@ public sealed partial class UserAdminService(
         return Error(await users.DeleteAsync(user));
     });
 
-    private async Task RevokeClientsAsync(AppUser user)
+    /// <summary>Withdraws the access of every AI client of this user.</summary>
+    public async Task RevokeClientsAsync(AppUser user)
     {
+        ArgumentNullException.ThrowIfNull(user);
         await authorizations.RevokeBySubjectAsync(user.Id.ToString());
         await tokens.RevokeBySubjectAsync(user.Id.ToString());
     }

@@ -153,6 +153,103 @@ public sealed partial class PortalTests
         Assert.Equal(HttpStatusCode.Redirect, (await portal.NewBrowser().LoginAsync("bas", "brand new password")).StatusCode);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Password_change_disconnects_ai_clients_when_asked(bool disconnect)
+    {
+        using var portal = new PortalFixture();
+        var browser = await portal.SignedInAsync();
+        await using var client = await portal.ConnectAsync(browser);
+        var fields = new Dictionary<string, string>
+        {
+            ["current"] = PortalFixture.Password, ["replacement"] = "brand new password", ["repeat"] = "brand new password",
+        };
+        if (disconnect)
+        {
+            fields["disconnect"] = "true";
+        }
+
+        await browser.PostAsync("/Security", fields, "/Security?handler=Password");
+
+        Assert.Equal(disconnect, (await browser.TextAsync("/Apps")).Contains("No AI client", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Guessing_from_one_address_blocks_that_address_and_not_the_user()
+    {
+        using var portal = new PortalFixture();
+        await portal.SignedInAsync();
+        var guesser = portal.NewBrowser();
+        for (var i = 1; i < SignInThrottle.Attempts; i++)
+        {
+            await guesser.LoginAsync("bas", "wrong password!");
+        }
+
+        // Even the right password, and in the same words for a name that does not exist.
+        Assert.Contains("Too many attempts", await (await guesser.LoginAsync("BAS", PortalFixture.Password)).Content.ReadAsStringAsync(), StringComparison.Ordinal);
+        for (var i = 0; i < SignInThrottle.Attempts; i++)
+        {
+            await guesser.LoginAsync("nobody", "wrong password!");
+        }
+
+        Assert.Contains("Too many attempts", await (await guesser.LoginAsync("nobody", "wrong password!")).Content.ReadAsStringAsync(), StringComparison.Ordinal);
+        Assert.Null(await portal.InScopeAsync<AppDbContext, DateTimeOffset?>(db => db.Users.Select(u => u.LockoutEnd).SingleAsync()));
+    }
+
+    [Fact]
+    public async Task Guessed_codes_weigh_more_than_guessed_passwords()
+    {
+        using var portal = new PortalFixture();
+        await portal.SignedInAsync();
+        await portal.InScopeAsync<Microsoft.AspNetCore.Identity.UserManager<AppUser>, bool>(async users =>
+        {
+            var user = (await users.FindByNameAsync("bas"))!;
+            await users.ResetAuthenticatorKeyAsync(user);
+            return (await users.SetTwoFactorEnabledAsync(user, true)).Succeeded;
+        });
+        var guesser = portal.NewBrowser();
+        await guesser.LoginAsync("bas", PortalFixture.Password);
+        for (var i = 0; i < SignInThrottle.Attempts; i++)
+        {
+            await guesser.PostAsync("/LoginTotp", new() { ["Code"] = "abcdef" });
+        }
+
+        Assert.Contains("Too many attempts", await (await guesser.PostAsync("/LoginTotp", new() { ["Code"] = "abcdef" })).Content.ReadAsStringAsync(), StringComparison.Ordinal);
+        Assert.Equal(50, await portal.InScopeAsync<AppDbContext, int>(db => db.Users.Select(u => u.AccessFailedCount).SingleAsync()));
+    }
+
+    [Theory]
+    [InlineData("2001:db8:1:2::1", "2001:db8:1:2:ffff::9", true)]
+    [InlineData("2001:db8:1:2::1", "2001:db8:1:3::1", false)]
+    [InlineData("::ffff:192.0.2.1", "192.0.2.1", true)]
+    [InlineData("192.0.2.1", "192.0.2.2", false)]
+    public void Visitors_are_counted_per_address_or_ipv6_network(string a, string b, bool same)
+    {
+        Assert.Equal(same, ClientAddress.Of(System.Net.IPAddress.Parse(a)) == ClientAddress.Of(System.Net.IPAddress.Parse(b)));
+        Assert.Equal("unknown", ClientAddress.Of(null));
+    }
+
+    private sealed class BrokenHasher : Microsoft.AspNetCore.Identity.IPasswordHasher<AppUser>
+    {
+        public string HashPassword(AppUser user, string password) => throw new InvalidOperationException("secret detail");
+
+        public Microsoft.AspNetCore.Identity.PasswordVerificationResult VerifyHashedPassword(AppUser user, string hashedPassword, string providedPassword) =>
+            throw new InvalidOperationException("secret detail");
+    }
+
+    [Fact]
+    public async Task Crash_page_keeps_the_security_headers_and_the_details()
+    {
+        using var portal = new PortalFixture { Configure = s => s.AddSingleton<Microsoft.AspNetCore.Identity.IPasswordHasher<AppUser>, BrokenHasher>() };
+        using var response = await portal.NewBrowser().LoginAsync("nobody", "some password");
+
+        Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
+        Assert.Contains("frame-ancestors 'none'", response.Headers.GetValues("Content-Security-Policy").Single(), StringComparison.Ordinal);
+        Assert.Equal("DENY", response.Headers.GetValues("X-Frame-Options").Single());
+        Assert.DoesNotContain("secret detail", await response.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task Mail_account_from_adding_to_removal()
     {

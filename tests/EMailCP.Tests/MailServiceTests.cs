@@ -259,6 +259,25 @@ public sealed class MailSenderTests
         Assert.Equal("Re: Earlier", sent.Subject);
     }
 
+    [Theory]
+    [InlineData("x@example.org>\r\nBcc: evil@example.org\r\nX: <y", false)]
+    [InlineData("not an id", false)]
+    [InlineData("good@example.org", true)]
+    public async Task Reply_ignores_ids_that_could_change_the_headers(string id, bool expected)
+    {
+        using var smtp = new FakeSmtpServer();
+        await using var fixture = await CoreFixture.CreateAsync();
+        var account = await fixture.AddAccountAsync(CoreFixture.Input(smtpPort: smtp.Port));
+        var original = await fixture.AddMessageAsync(account, "Question", m => (m.InternetMessageId, m.References) = (id, "ok@example.org a>\r\nBcc:b"));
+
+        await fixture.Get<MailSender>().SendAsync(fixture.UserId, Request(account, "ann@example.org") with { ReplyToMessageId = original }, fixture.Ct);
+
+        var raw = Assert.Single(smtp.Messages);
+        Assert.DoesNotContain("Bcc", raw, StringComparison.Ordinal);
+        Assert.Equal(expected, raw.Contains("In-Reply-To: <good@example.org>", StringComparison.Ordinal));
+        Assert.Equal(expected, raw.Contains("<ok@example.org>", StringComparison.Ordinal));
+    }
+
     [Fact]
     public async Task Account_without_outgoing_server_cannot_send()
     {
