@@ -61,6 +61,8 @@ Type a password of at least 12 characters twice. Or let the program choose one:
 docker exec emailcp emailcp user add yourname --generate
 ```
 
+Does your host only offer a web console, such as Bunny.net? Open it and type `emailcp user add yourname`, without the `docker exec` part.
+
 ## 4. Set up HTTPS
 
 AI services on the internet, such as Claude on the web, must be able to reach the server over HTTPS. Point your reverse proxy to `http://127.0.0.1:8080`.

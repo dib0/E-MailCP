@@ -15,8 +15,8 @@ COPY src/ src/
 RUN dotnet publish src/EMailCP.Web -c Release -a $TARGETARCH --no-restore --self-contained false -o /app \
     && mkdir /data
 
-# Chiseled: no shell, no package manager, not root. "extra" adds time zones and ICU.
-FROM mcr.microsoft.com/dotnet/aspnet:10.0-noble-chiseled-extra
+# The regular image instead of chiseled: hosts such as Bunny.net only offer a web console, which needs a shell.
+FROM mcr.microsoft.com/dotnet/aspnet:10.0-noble
 WORKDIR /app
 COPY --from=build /app .
 COPY --from=build --chown=$APP_UID:$APP_UID --chmod=700 /data /data
