@@ -1,0 +1,64 @@
+using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
+
+namespace EMailCP.Core.Data;
+
+public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
+    : IdentityUserContext<AppUser, Guid>(options)
+{
+    public DbSet<MailAccount> MailAccounts => Set<MailAccount>();
+    public DbSet<CachedMessage> Messages => Set<CachedMessage>();
+    public DbSet<SentMailLog> SentMail => Set<SentMailLog>();
+
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
+    {
+        ArgumentNullException.ThrowIfNull(configurationBuilder);
+        base.ConfigureConventions(configurationBuilder);
+
+        // SQLite returns DateTimes without a kind. Everything in this database is UTC, so say so.
+        configurationBuilder.Properties<DateTime>().HaveConversion<UtcConverter>();
+    }
+
+    protected override void OnModelCreating(ModelBuilder builder)
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        base.OnModelCreating(builder);
+        builder.UseOpenIddict();
+
+        builder.Entity<MailAccount>(e =>
+        {
+            e.HasOne(a => a.User).WithMany().HasForeignKey(a => a.UserId).OnDelete(DeleteBehavior.Cascade);
+            e.HasIndex(a => a.UserId);
+            e.HasIndex(a => new { a.IsEnabled, a.NextCheckUtc });
+            e.Property(a => a.DisplayName).HasMaxLength(100);
+            e.Property(a => a.EmailAddress).HasMaxLength(254);
+            e.Property(a => a.IncomingHost).HasMaxLength(253);
+            e.Property(a => a.SmtpHost).HasMaxLength(253);
+            e.Property(a => a.IncomingUsername).HasMaxLength(254);
+            e.Property(a => a.SmtpUsername).HasMaxLength(254);
+            e.Property(a => a.Folders).HasMaxLength(1000);
+            e.Property(a => a.LastError).HasMaxLength(500);
+        });
+
+        builder.Entity<CachedMessage>(e =>
+        {
+            e.HasOne(m => m.MailAccount).WithMany(a => a.Messages)
+                .HasForeignKey(m => m.MailAccountId).OnDelete(DeleteBehavior.Cascade);
+            e.HasIndex(m => new { m.MailAccountId, m.Folder, m.RemoteId }).IsUnique();
+            e.HasIndex(m => new { m.MailAccountId, m.ReceivedUtc });
+        });
+
+        builder.Entity<SentMailLog>(e =>
+        {
+            e.HasOne(s => s.User).WithMany().HasForeignKey(s => s.UserId).OnDelete(DeleteBehavior.Cascade);
+            e.HasIndex(s => new { s.UserId, s.CreatedUtc });
+            e.HasIndex(s => new { s.MailAccountId, s.CreatedUtc });
+        });
+    }
+
+    private sealed class UtcConverter() : ValueConverter<DateTime, DateTime>(
+        v => v.Kind == DateTimeKind.Local ? v.ToUniversalTime() : DateTime.SpecifyKind(v, DateTimeKind.Utc),
+        v => DateTime.SpecifyKind(v, DateTimeKind.Utc));
+}
