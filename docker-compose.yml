@@ -1,0 +1,26 @@
+# See docs/installation.md. Start with: docker compose up -d
+services:
+  emailcp:
+    image: ghcr.io/dib0/e-mailcp:latest
+    container_name: emailcp
+    restart: unless-stopped
+    environment:
+      # The address you type in the browser. Use https:// through a reverse proxy for anything but localhost.
+      App__PublicUrl: "http://localhost:8080"
+      # Address or range of your reverse proxy, so sign-in limits apply per visitor instead of to everyone at once.
+      # App__TrustedProxies: "172.16.0.0/12"
+    ports:
+      # Only reachable from this machine. The reverse proxy connects here.
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - emailcp-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  emailcp-data:
