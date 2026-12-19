@@ -316,6 +316,47 @@ public sealed partial class PortalTests
     private static partial Regex Key();
 }
 
+public sealed class PublicAddressTests
+{
+    [Theory]
+    [InlineData("localhost:8080", "", "/", HttpStatusCode.Redirect)]
+    [InlineData("127.0.0.1:8080", "", "/", HttpStatusCode.Redirect)]
+    [InlineData("mail.example.com", "", "/", HttpStatusCode.MisdirectedRequest)]
+    [InlineData("127.0.0.1:8080", "mail.example.com", "/", HttpStatusCode.MisdirectedRequest)]
+    [InlineData("10.0.0.5:8080", "", "/health", HttpStatusCode.OK)]
+    public async Task Forgotten_public_address_is_explained(string host, string forwarded, string path, HttpStatusCode expected)
+    {
+        using var portal = new PortalFixture();
+        using var response = await GetAsync(portal, host, forwarded, path);
+
+        Assert.Equal(expected, response.StatusCode);
+        Assert.Equal(expected == HttpStatusCode.MisdirectedRequest,
+            (await response.Content.ReadAsStringAsync()).Contains("App__PublicUrl", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Redirects_use_the_configured_address_whatever_the_proxy_sends()
+    {
+        using var portal = new PortalFixture(new() { ["App:PublicUrl"] = "https://mail.example.com" });
+        using var response = await GetAsync(portal, "127.0.0.1:8080", "evil.example.com", "/");
+
+        Assert.StartsWith("https://mail.example.com/Login", response.Headers.Location!.ToString(), StringComparison.Ordinal);
+    }
+
+    private static async Task<HttpResponseMessage> GetAsync(PortalFixture portal, string host, string forwarded, string path)
+    {
+        using var client = portal.CreateDefaultClient();
+        using var request = new HttpRequestMessage(HttpMethod.Get, path);
+        request.Headers.Host = host;
+        if (forwarded.Length > 0)
+        {
+            request.Headers.Add("X-Forwarded-Host", forwarded);
+        }
+
+        return await client.SendAsync(request);
+    }
+}
+
 public sealed class WorkerTests
 {
     private sealed class CountingLogger<T> : ILogger<T>

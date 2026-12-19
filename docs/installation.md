@@ -149,6 +149,7 @@ docker compose start
 | What you see | What to do |
 | --- | --- |
 | `Configuration error` in the log | The message tells which setting is wrong |
+| The browser is sent to `localhost`, or a page says that E-MailCP is still configured for `http://localhost:8080` | Set `App__PublicUrl` to the public address and run `docker compose up -d` again. The log shows the address in use. |
 | Permission errors for `/data` in the log | You mounted a folder instead of a volume. Give it to the user of the container: `sudo chown -R 1654:1654 FOLDER` |
 | The AI client cannot connect | Check that `App__PublicUrl` is exactly the public address, and that `https://YOUR-ADDRESS/.well-known/oauth-protected-resource/mcp` opens in a browser |
 | "Too many attempts" for everybody | Set `App__TrustedProxies` |
