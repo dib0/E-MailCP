@@ -6,7 +6,8 @@
     <p><strong>@Model.ClientName</strong> wants to connect to E-MailCP as <strong>@User.Identity!.Name</strong>.</p>
     <p class="muted">The client chose this name itself. After your answer you go to <code>@Model.RedirectTarget</code>.</p>
     <p>It will be able to read the recent mail of your active accounts, until you withdraw access under AI clients.</p>
-    <form method="post" action="/connect/authorize">
+    @* Razor leaves the anti-forgery token out of forms with an action, unless asked. *@
+    <form method="post" action="/connect/authorize" asp-antiforgery="true">
         @foreach (var (name, value) in Model.Parameters)
         {
             <input type="hidden" name="@name" value="@value">

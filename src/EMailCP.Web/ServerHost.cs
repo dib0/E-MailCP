@@ -179,7 +179,7 @@ public static class ServerHost
         headers["Referrer-Policy"] = "no-referrer";
         if (!Path.HasExtension(context.Request.Path))
         {
-            headers.CacheControl = "no-store";
+            headers.CacheControl = "no-cache, no-store";
         }
     }
 }

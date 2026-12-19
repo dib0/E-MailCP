@@ -155,16 +155,21 @@ public sealed partial class Browser(HttpClient client)
     public async Task<System.Collections.Specialized.NameValueCollection> ConsentAsync(
         string authorizeUrl, bool allowSend, string decision = "allow")
     {
+        // Only what is inside the consent form, exactly like a browser. The page has other forms with a token too.
         var html = await (await GetAsync(authorizeUrl)).Content.ReadAsStringAsync();
-        var fields = Hidden().Matches(html).Where(m => m.Groups[1].Value != "__RequestVerificationToken")
-            .ToDictionary(m => m.Groups[1].Value, m => WebUtility.HtmlDecode(m.Groups[2].Value));
+        var form = html[html.IndexOf("<form method=\"post\" action=\"/connect/authorize\"", StringComparison.Ordinal)..];
+        form = form[..form.IndexOf("</form>", StringComparison.Ordinal)];
+        var fields = Hidden().Matches(form).ToDictionary(
+            m => m.Groups[1].Value, m => WebUtility.HtmlDecode(m.Groups[2].Value));
+        fields["__RequestVerificationToken"] = Token().Match(form).Groups[1].Value;
         fields["decision"] = decision;
         if (allowSend)
         {
             fields["allow_send"] = "true";
         }
 
-        var response = await PostAsync(authorizeUrl, fields, "/connect/authorize");
+        using var content = new FormUrlEncodedContent(fields);
+        var response = await client.PostAsync(new Uri("/connect/authorize", UriKind.Relative), content);
         Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
         return HttpUtility.ParseQueryString(response.Headers.Location!.Query);
     }

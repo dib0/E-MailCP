@@ -4,7 +4,11 @@
 <div class="card narrow">
     <h1>Sign in to E-MailCP</h1>
     <form method="post">
-        <div asp-validation-summary="All"></div>
+        @* An empty summary would contain an inline style, which the content security policy blocks. *@
+        @if (!ViewData.ModelState.IsValid)
+        {
+            <div asp-validation-summary="All"></div>
+        }
         <input type="hidden" name="returnUrl" value="@Model.ReturnUrl">
         <div class="field">
             <label asp-for="UserName">User name</label>

@@ -11,7 +11,11 @@
 }
 <h1>@ViewData["Title"]</h1>
 <form method="post" autocomplete="off">
-    <div asp-validation-summary="ModelOnly"></div>
+    @* An empty summary would contain an inline style, which the content security policy blocks. *@
+    @if (ViewData.ModelState[""]?.Errors.Count > 0)
+    {
+        <div asp-validation-summary="ModelOnly"></div>
+    }
     @if (Model.TestSucceeded)
     {
         <p class="notice" role="status">The connection works. The settings are not saved yet.</p>

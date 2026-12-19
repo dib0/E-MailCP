@@ -217,6 +217,18 @@ public sealed partial class PortalTests
     }
 
     [Fact]
+    public async Task Pages_have_no_inline_styles_because_the_security_policy_blocks_them()
+    {
+        using var portal = new PortalFixture();
+        Assert.DoesNotContain("style=", await portal.NewBrowser().TextAsync("/Login"), StringComparison.Ordinal);
+        var browser = await portal.SignedInAsync();
+        foreach (var page in new[] { "/", "/Accounts/Edit", "/Apps", "/Activity", "/Security" })
+        {
+            Assert.DoesNotContain("style=", await browser.TextAsync(page), StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
     public async Task Pages_show_every_state_correctly()
     {
         using var smtp = new FakeSmtpServer { RejectRecipient = "nobody@example.org" };

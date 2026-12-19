@@ -15,7 +15,7 @@
                 @foreach (var item in Model.Items)
                 {
                     <tr>
-                        <td>@item.CreatedUtc.ToString("yyyy-MM-dd HH:mm")</td>
+                        <td class="time">@item.CreatedUtc.ToString("yyyy-MM-dd HH:mm")</td>
                         <td>@item.ClientName</td>
                         <td>@item.FromAddress</td>
                         <td>@item.Recipients</td>

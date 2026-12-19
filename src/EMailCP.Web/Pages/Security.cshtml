@@ -2,7 +2,11 @@
 @model SecurityModel
 @{ ViewData["Title"] = "Security"; }
 <h1>Security</h1>
-<div asp-validation-summary="All"></div>
+@* An empty summary would contain an inline style, which the content security policy blocks. *@
+@if (!ViewData.ModelState.IsValid)
+{
+    <div asp-validation-summary="All"></div>
+}
 <section class="card">
     <h2>Two-factor authentication</h2>
     @if (Model.TwoFactorEnabled)

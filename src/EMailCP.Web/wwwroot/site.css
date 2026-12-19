@@ -28,6 +28,8 @@ a { color: var(--accent); }
 .narrow { max-width: 27rem; margin-inline: auto; }
 .narrow-field { max-width: 18rem; }
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; }
+.row.title { margin-bottom: 1rem; }
+.row.title h1 { margin: 0; }
 .row > .grow { flex: 1 1 14rem; min-width: 0; }
 .muted { color: var(--muted); font-size: .9rem; }
 label { display: block; font-weight: 550; margin-bottom: .25rem; }
@@ -48,11 +50,11 @@ button.link { background: none; border: 0; padding: 0; color: var(--accent); }
 .error, .field-validation-error, .validation-summary-errors { color: var(--danger); }
 .field-validation-error { display: block; font-size: .9rem; }
 .validation-summary-errors ul { margin: 0 0 1rem; padding-left: 1.1rem; }
-.validation-summary-valid { display: none; }
 .badge { display: inline-block; padding: .05rem .55rem; border-radius: 99px; font-size: .8rem; background: var(--good-bg); }
 .badge.off { background: var(--warn-bg); }
 code { font-family: ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }
 table { width: 100%; border-collapse: collapse; }
 th, td { text-align: left; padding: .5rem .6rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+td.time { white-space: nowrap; }
 .scroll { overflow-x: auto; }
 img.qr { background: #fff; padding: .5rem; border-radius: 8px; width: 13rem; height: 13rem; image-rendering: pixelated; }
