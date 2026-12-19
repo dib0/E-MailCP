@@ -1,0 +1,156 @@
+# Installation guide
+
+E-MailCP runs as one Docker container. You need a machine with Docker, and for use outside that machine a domain name and a reverse proxy that provides HTTPS.
+
+## 1. Create the compose file
+
+Make a folder, for example `emailcp`, with this `docker-compose.yml`:
+
+```yaml
+services:
+  emailcp:
+    image: ghcr.io/dib0/e-mailcp:latest
+    container_name: emailcp
+    restart: unless-stopped
+    environment:
+      App__PublicUrl: "https://mail-ai.example.com"
+      App__TrustedProxies: "172.16.0.0/12"
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - emailcp-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  emailcp-data:
+```
+
+Change two settings:
+
+- `App__PublicUrl` is the exact address you type in the browser, without a path. To try it on your own machine first, use `http://localhost:8080`.
+- `App__TrustedProxies` is the address or range from which your reverse proxy reaches the container. The example covers the default Docker networks. Without this setting all visitors count as one for the sign-in limit. Leave the line out if you do not use a proxy.
+
+Use the tag `test` instead of `latest` to try the newest development version.
+
+## 2. Start
+
+```sh
+docker compose up -d
+docker compose ps
+```
+
+After about half a minute the status shows `healthy`. If it does not, look at `docker compose logs`.
+
+## 3. Create your user
+
+Users are created on the command line only.
+
+```sh
+docker exec -it emailcp emailcp user add yourname
+```
+
+Type a password of at least 12 characters twice. Or let the program choose one:
+
+```sh
+docker exec emailcp emailcp user add yourname --generate
+```
+
+## 4. Set up HTTPS
+
+AI services on the internet, such as Claude on the web, must be able to reach the server over HTTPS. Point your reverse proxy to `http://127.0.0.1:8080`.
+
+Caddy, which arranges the certificate by itself:
+
+```
+mail-ai.example.com {
+    reverse_proxy 127.0.0.1:8080
+}
+```
+
+nginx:
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name mail-ai.example.com;
+    ssl_certificate     /etc/ssl/mail-ai.crt;
+    ssl_certificate_key /etc/ssl/mail-ai.key;
+
+    location / {
+        proxy_pass http://127.0.0.1:8080;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_buffering off;
+        proxy_read_timeout 300s;
+    }
+}
+```
+
+If the proxy runs in a container itself, put both containers in the same Docker network, use `http://emailcp:8080`, and remove the `ports` section.
+
+The server does not start with an `http://` address other than localhost, because passwords and mail would then travel unprotected. On a closed network you can accept that risk with `App__AllowInsecureHttp: "true"`.
+
+## 5. Sign in
+
+Open the address in your browser, sign in, and turn on two-factor authentication under **Security**. The user guide explains how to add mail accounts and connect an AI assistant.
+
+## Managing users
+
+Put `docker exec -it emailcp` in front of these commands:
+
+| Command | Effect |
+| --- | --- |
+| `emailcp user list` | Show all users |
+| `emailcp user add NAME` | Create a user |
+| `emailcp user reset-password NAME` | Set a new password, and sign out all browsers and AI clients |
+| `emailcp user disable-2fa NAME` | Turn off two-factor authentication, for a lost phone |
+| `emailcp user disable NAME` | Block the user and all connected AI clients |
+| `emailcp user enable NAME` | Undo this |
+| `emailcp user delete NAME` | Delete the user with all accounts and cached mail, without asking again |
+
+Only give accounts to people you trust: a user can let the server connect to any mail server address, also inside your network.
+
+## Updating
+
+```sh
+docker compose pull
+docker compose up -d
+```
+
+The database is updated when the container starts. Make a backup first: you cannot go back to an older version with a newer database.
+
+## Backup and restore
+
+Everything is in the volume `emailcp-data`: the database and the encryption keys. You need both, because without the keys the mail passwords cannot be read.
+
+```sh
+docker compose stop
+docker run --rm --volumes-from emailcp -v "$PWD":/backup alpine tar czf /backup/emailcp-backup.tar.gz -C /data .
+docker compose start
+```
+
+Treat this file like a password: it holds your recent mail and everything needed to sign in to your mailboxes.
+
+To restore on a new machine, do steps 1 and 2, and then:
+
+```sh
+docker compose stop
+docker run --rm --volumes-from emailcp -v "$PWD":/backup alpine sh -c "rm -rf /data/* && tar xzf /backup/emailcp-backup.tar.gz -C /data"
+docker compose start
+```
+
+## Problems
+
+| What you see | What to do |
+| --- | --- |
+| `Configuration error` in the log | The message tells which setting is wrong |
+| Permission errors for `/data` in the log | You mounted a folder instead of a volume. Give it to the user of the container: `sudo chown -R 1654:1654 FOLDER` |
+| The AI client cannot connect | Check that `App__PublicUrl` is exactly the public address, and that `https://YOUR-ADDRESS/.well-known/oauth-protected-resource/mcp` opens in a browser |
+| "Too many attempts" for everybody | Set `App__TrustedProxies` |
+
+All settings are listed in the [technical documentation](technical.md#configuration).
