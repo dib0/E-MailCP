@@ -1,0 +1,27 @@
+@page "/connect/authorize"
+@model AuthorizeModel
+@{ ViewData["Title"] = "Give access"; }
+<div class="card narrow">
+    <h1>Give access to your mail?</h1>
+    <p><strong>@Model.ClientName</strong> wants to connect to E-MailCP as <strong>@User.Identity!.Name</strong>.</p>
+    <p class="muted">The client chose this name itself. After your answer you go to <code>@Model.RedirectTarget</code>.</p>
+    <p>It will be able to read the recent mail of your active accounts, until you withdraw access under AI clients.</p>
+    <form method="post" action="/connect/authorize">
+        @foreach (var (name, value) in Model.Parameters)
+        {
+            <input type="hidden" name="@name" value="@value">
+        }
+        @if (Model.WantsToSend)
+        {
+            <div class="check">
+                <input type="checkbox" id="allow_send" name="allow_send" value="true">
+                <label for="allow_send">Also allow sending mail, from accounts where I turned sending on</label>
+            </div>
+        }
+        <p class="warning">Only continue if you started this yourself just now.</p>
+        <div class="row">
+            <button name="decision" value="allow">Allow</button>
+            <button class="secondary" name="decision" value="deny">Cancel</button>
+        </div>
+    </form>
+</div>
