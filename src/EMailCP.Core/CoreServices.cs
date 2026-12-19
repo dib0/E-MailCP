@@ -39,6 +39,7 @@ public static class CoreServices
         services.AddScoped<MailSyncService>();
         services.AddScoped<MailAccountService>();
         services.AddScoped<MailQueryService>();
+        services.AddScoped<AttachmentService>();
         services.AddScoped<MailSender>();
         services.AddScoped<UserAdminService>();
 

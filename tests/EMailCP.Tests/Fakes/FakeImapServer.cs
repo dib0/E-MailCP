@@ -10,6 +10,10 @@ public sealed record FakeImapMail(uint Uid, DateTimeOffset Received, string Subj
     public string Body { get; init; } = "Hello from IMAP";
     public bool Html { get; init; }
     public bool Attachment { get; init; }
+    public string FileName { get; init; } = "invoice.pdf";
+    public string FileType { get; init; } = "application/pdf";
+    public string FileContent { get; init; } = "%PDF-fake";
+    public int FileOctets { get; init; } = 1234;
     public bool Empty { get; init; }
     public bool Damaged { get; init; }
     public int? ClaimedOctets { get; init; }
@@ -23,7 +27,7 @@ public sealed record FakeImapMail(uint Uid, DateTimeOffset Received, string Subj
         }
 
         return Attachment
-            ? $"({text}(\"APPLICATION\" \"PDF\" (\"NAME\" \"invoice.pdf\") NIL NIL \"BASE64\" 1234 NIL (\"ATTACHMENT\" (\"FILENAME\" \"invoice.pdf\")) NIL NIL) \"MIXED\" (\"BOUNDARY\" \"x\") NIL NIL NIL)"
+            ? $"({text}(\"{FileType.Split('/')[0]}\" \"{FileType.Split('/')[1]}\" (\"NAME\" \"{FileName}\") NIL NIL \"BASE64\" {FileOctets} {(FileType.StartsWith("text/", StringComparison.Ordinal) ? "1 " : "")}NIL (\"ATTACHMENT\" (\"FILENAME\" \"{FileName}\")) NIL NIL) \"MIXED\" (\"BOUNDARY\" \"x\") NIL NIL NIL)"
             : text;
     }
 }
@@ -140,6 +144,8 @@ public sealed partial class FakeImapServer : FakeServer
             var text = Latin1.GetString(Encoding.UTF8.GetBytes(mail.Body));
             var content = section switch
             {
+                "2.MIME" => $"Content-Type: {mail.FileType}; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n",
+                "2" => Convert.ToBase64String(Encoding.UTF8.GetBytes(mail.FileContent)),
                 "" => mime + text,
                 _ when section.StartsWith("HEADER.FIELDS", StringComparison.Ordinal) => "References: <root@example.org>\r\n\r\n",
                 _ when section.EndsWith("MIME", StringComparison.Ordinal) || section == "HEADER" => mime,

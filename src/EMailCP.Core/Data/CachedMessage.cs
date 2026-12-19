@@ -25,6 +25,8 @@ public sealed class CachedMessage
     public string Body { get; set; } = "";
     public bool BodyTruncated { get; set; }
 
-    /// <summary>One "name (type, size)" line per attachment. Attachment content is never downloaded for IMAP, nor stored.</summary>
+    /// <summary>One "name (type, size)" line per attachment. The content is not stored.</summary>
     public string Attachments { get; set; } = "";
+
+    public string[] AttachmentList() => Attachments.Split('\n', StringSplitOptions.RemoveEmptyEntries);
 }

@@ -49,7 +49,7 @@ public sealed class McpTests
 
         // Sending is on for the account, but the user did not give this client permission.
         var tools = await client.ListToolsAsync();
-        Assert.Equal(["get_message", "list_accounts", "search_messages"], tools.Select(t => t.Name).Order());
+        Assert.Equal(["get_attachment", "get_message", "list_accounts", "search_messages"], tools.Select(t => t.Name).Order());
         Assert.All(tools, t => Assert.True(t.ProtocolTool.Annotations!.ReadOnlyHint));
         Assert.Contains("permission", await ErrorAsync(client, "send_message",
             new() { ["accountId"] = accountId.ToString(), ["to"] = new[] { "a@x.org" }, ["body"] = "x" }), StringComparison.Ordinal);
@@ -73,6 +73,67 @@ public sealed class McpTests
         Assert.Contains("not a valid id", await ErrorAsync(client, "get_message", new() { ["messageId"] = "x" }), StringComparison.Ordinal);
         Assert.Contains("does not exist", await ErrorAsync(client, "get_message", new() { ["messageId"] = Guid.NewGuid().ToString() }), StringComparison.Ordinal);
         Assert.Contains("not a valid ISO", await ErrorAsync(client, "search_messages", new() { ["before"] = "soon" }), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Client_downloads_and_sends_attachments()
+    {
+        using var imap = new FakeImapServer();
+        using var smtp = new FakeSmtpServer();
+        void Add(uint uid, string name, string type, string content) => imap.Inbox.Add(
+            new(uid, DateTimeOffset.UtcNow.AddMinutes(-uid), name) { Attachment = true, FileName = name, FileType = type, FileContent = content });
+        Add(1, "long.csv", "text/csv", new string('a', 20_000) + "END");
+        Add(2, "photo.png", "image/png", "pixels");
+        Add(3, "offer.pdf", "application/pdf", "%PDF-offer");
+        using var portal = new PortalFixture();
+        var browser = await portal.SignedInAsync();
+        var accountId = await portal.AddAccountAsync("bas", CoreFixture.Input(imap.Port, smtpPort: smtp.Port));
+        await portal.InScopeAsync<MailSyncService, SyncOutcome>(s => s.SyncAsync(accountId, default));
+        await using var client = await portal.ConnectAsync(browser, allowSend: true);
+        var messages = (await CallAsync(client, "search_messages")).GetProperty("messages").EnumerateArray()
+            .ToDictionary(m => m.GetProperty("subject").GetString()!, m => m.GetProperty("messageId").GetString());
+        async Task<IList<ContentBlock>> Get(string name, int offset = 0)
+        {
+            var result = await client.CallToolAsync("get_attachment",
+                new Dictionary<string, object?> { ["messageId"] = messages[name], ["attachmentNumber"] = 1, ["textOffset"] = offset });
+            Assert.NotEqual(true, result.IsError);
+            return result.Content;
+        }
+
+        var listed = (await CallAsync(client, "get_message", new() { ["messageId"] = messages["offer.pdf"] })).GetProperty("attachments")[0];
+        Assert.Equal(1, listed.GetProperty("number").GetInt32());
+        Assert.StartsWith("offer.pdf", listed.GetProperty("description").GetString(), StringComparison.Ordinal);
+
+        var csv = await Get("long.csv");
+        Assert.Contains("textOffset 20000", Assert.IsType<TextContentBlock>(csv[0]).Text, StringComparison.Ordinal);
+        Assert.Equal("END", Assert.IsType<TextContentBlock>((await Get("long.csv", 20_000))[1]).Text);
+        var image = Assert.IsType<ImageContentBlock>((await Get("photo.png"))[1]);
+        Assert.Equal(("image/png", "pixels"), (image.MimeType, Encoding.UTF8.GetString(image.DecodedData.Span)));
+        var pdf = Assert.IsType<BlobResourceContents>(Assert.IsType<EmbeddedResourceBlock>((await Get("offer.pdf"))[1]).Resource);
+        Assert.Equal(("application/pdf", "%PDF-offer"), (pdf.MimeType, Encoding.UTF8.GetString(pdf.DecodedData.Span)));
+        Assert.EndsWith("/offer.pdf", pdf.Uri, StringComparison.Ordinal);
+        Assert.Contains("no attachment 2", await ErrorAsync(client, "get_attachment",
+            new() { ["messageId"] = messages["offer.pdf"], ["attachmentNumber"] = 2 }), StringComparison.Ordinal);
+
+        Dictionary<string, object?> Mail(params object[] files) => new()
+        {
+            ["accountId"] = accountId.ToString(), ["to"] = new[] { "ann@example.org" }, ["subject"] = "Files", ["body"] = "Hello", ["attachments"] = files,
+        };
+        // A few megabytes, to be sure that the size of a request is not the limit.
+        var large = new byte[3_000_000];
+        var sent = await CallAsync(client, "send_message", Mail(
+            new { fileName = "notes.txt", text = "caf\u00e9" },
+            new { fileName = "data.bin", contentBase64 = Convert.ToBase64String(large) },
+            new { fromMessageId = messages["offer.pdf"], attachmentNumber = 1 }));
+        Assert.Equal(["notes.txt", "data.bin", "offer.pdf"], sent.GetProperty("attachments").EnumerateArray().Select(a => a.GetString()));
+        using var received = await MimeKit.MimeMessage.LoadAsync(new MemoryStream(Encoding.UTF8.GetBytes(Assert.Single(smtp.Messages))));
+        Assert.Equal(["text/plain", "application/octet-stream", "application/pdf"], received.Attachments.Select(a => a.ContentType.MimeType));
+        Assert.Contains("Attached: notes.txt, data.bin, offer.pdf", await browser.TextAsync("/Activity"), StringComparison.Ordinal);
+
+        Assert.Contains("exactly one", await ErrorAsync(client, "send_message", Mail(new { fileName = "x.txt" })), StringComparison.Ordinal);
+        Assert.Contains("exactly one", await ErrorAsync(client, "send_message", Mail(new { fileName = "x.txt", text = "x", contentBase64 = "eA==" })), StringComparison.Ordinal);
+        Assert.Contains("not valid base64", await ErrorAsync(client, "send_message", Mail(new { fileName = "x.bin", contentBase64 = "?" })), StringComparison.Ordinal);
+        Assert.Single(smtp.Messages);
     }
 
     [Fact]

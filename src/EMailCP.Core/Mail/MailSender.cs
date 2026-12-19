@@ -15,15 +15,28 @@ public sealed record SendRequest
     public string? Subject { get; init; }
     public required string Body { get; init; }
     public Guid? ReplyToMessageId { get; init; }
+    public IReadOnlyList<OutgoingAttachment> Attachments { get; init; } = [];
     public string ClientName { get; init; } = "";
 }
 
-public sealed record SentMessage(string From, IReadOnlyList<string> Recipients, string Subject, string MessageId);
+/// <summary>Either new content with a name, or a reference to an attachment of a received message.</summary>
+public sealed record OutgoingAttachment
+{
+    public string? FileName { get; init; }
+    public string? ContentType { get; init; }
+    public ReadOnlyMemory<byte>? Content { get; init; }
+    public Guid? FromMessageId { get; init; }
+    public int Number { get; init; }
+}
+
+public sealed record SentMessage(
+    string From, IReadOnlyList<string> Recipients, string Subject, string MessageId, IReadOnlyList<string> Attachments);
 
 /// <summary>Sends plain text mail for AI clients. All rules are enforced here, whatever the caller claims.</summary>
 public sealed partial class MailSender(
     AppDbContext db,
     MailConnector connector,
+    AttachmentService attachments,
     IOptions<MailOptions> options,
     TimeProvider time,
     ILogger<MailSender> logger)
@@ -53,9 +66,10 @@ public sealed partial class MailSender(
         }
 
         using var message = await BuildAsync(account, request, ct);
+        var files = message.Attachments.Select(a => a.ContentDisposition?.FileName ?? "").ToList();
         var recipients = message.To.Mailboxes.Concat(message.Cc.Mailboxes).Concat(message.Bcc.Mailboxes)
             .Select(m => m.Address).ToList();
-        var logId = await RegisterAsync(userId, account, message.Subject ?? "", recipients, request.ClientName, ct);
+        var logId = await RegisterAsync(userId, account, message.Subject ?? "", recipients, files, request.ClientName, ct);
 
         try
         {
@@ -70,7 +84,7 @@ public sealed partial class MailSender(
         }
 
         await FinishAsync(logId, true, null);
-        return new SentMessage(account.EmailAddress, recipients, message.Subject ?? "", message.MessageId ?? "");
+        return new SentMessage(account.EmailAddress, recipients, message.Subject ?? "", message.MessageId ?? "", files);
     }
 
     private async Task TransmitAsync(MailAccount account, MimeMessage message, CancellationToken ct)
@@ -138,7 +152,7 @@ public sealed partial class MailSender(
 
             message.Subject = subject;
             message.Date = time.GetUtcNow();
-            message.Body = new TextPart("plain") { Text = request.Body };
+            message.Body = await BodyAsync(account.UserId, request, ct);
             return message;
         }
         catch
@@ -146,6 +160,86 @@ public sealed partial class MailSender(
             message.Dispose();
             throw;
         }
+    }
+
+    private async Task<MimeEntity> BodyAsync(Guid userId, SendRequest request, CancellationToken ct)
+    {
+        var text = new TextPart("plain") { Text = request.Body };
+        var wanted = request.Attachments ?? [];
+        if (wanted.Count == 0)
+        {
+            return text;
+        }
+
+        if (wanted.Count > _options.MaxAttachments)
+        {
+            throw new MailRuleException($"Attach at most {_options.MaxAttachments} files.");
+        }
+
+        var body = new Multipart("mixed") { text };
+        try
+        {
+            long total = 0;
+            foreach (var item in wanted)
+            {
+                var (name, type, content) = await ResolveAsync(userId, item, ct);
+                total += content.Length;
+                if (total > _options.MaxAttachmentBytes)
+                {
+                    throw new MailRuleException($"The attachments are larger than the limit of {_options.MaxAttachmentBytes / 1024} KB.");
+                }
+
+                body.Add(new MimePart(type)
+                {
+                    Content = new MimeContent(new MemoryStream(content.ToArray(), writable: false)),
+                    ContentDisposition = new ContentDisposition(ContentDisposition.Attachment),
+                    ContentTransferEncoding = ContentEncoding.Base64,
+                    FileName = name,
+                });
+            }
+
+            return body;
+        }
+        catch
+        {
+            body.Dispose();
+            throw;
+        }
+    }
+
+    private async Task<(string Name, ContentType Type, ReadOnlyMemory<byte> Content)> ResolveAsync(
+        Guid userId, OutgoingAttachment? item, CancellationToken ct)
+    {
+        if (item is null || item.Content is null == item.FromMessageId is null)
+        {
+            throw new MailRuleException("Give each attachment either content or the message to take it from, not both.");
+        }
+
+        if (item.FromMessageId is { } messageId)
+        {
+            // Goes through the same checks as reading, so only the user's own mail can be forwarded.
+            var file = await attachments.GetAsync(userId, messageId, item.Number, ct);
+            var newName = string.IsNullOrWhiteSpace(item.FileName) ? file.Name : AttachmentService.CleanName(item.FileName);
+            return (newName, SafeType(file.ContentType, newName), file.Content);
+        }
+
+        if (string.IsNullOrWhiteSpace(item.FileName))
+        {
+            throw new MailRuleException("Give each attachment a file name.");
+        }
+
+        var name = AttachmentService.CleanName(item.FileName);
+        return (name, SafeType(item.ContentType, name), item.Content!.Value);
+    }
+
+    private static ContentType SafeType(string? wanted, string fileName)
+    {
+        var value = string.IsNullOrWhiteSpace(wanted) ? MimeTypes.GetMimeType(fileName) : wanted;
+
+        // Containers have a structure of their own and may not be sent as a plain file.
+        return ContentType.TryParse(value, out var type) && type.MediaType.ToLowerInvariant() is not ("multipart" or "message")
+            ? new ContentType(type.MediaType, type.MediaSubtype)
+            : new ContentType("application", "octet-stream");
     }
 
     private static void AddRecipients(InternetAddressList list, IReadOnlyList<string>? addresses)
@@ -167,7 +261,7 @@ public sealed partial class MailSender(
 
     /// <summary>Writes the audit record before sending, so an attempt is on file even if the server crashes halfway.</summary>
     private async Task<long> RegisterAsync(Guid userId, MailAccount account, string subject,
-        List<string> recipients, string clientName, CancellationToken ct)
+        List<string> recipients, List<string> files, string clientName, CancellationToken ct)
     {
         await RegisterLock.WaitAsync(ct);
         try
@@ -187,6 +281,7 @@ public sealed partial class MailSender(
                 FromAddress = account.EmailAddress,
                 Recipients = string.Join(", ", recipients),
                 Subject = subject,
+                Attachments = string.Join(", ", files),
                 ClientName = clientName,
                 CreatedUtc = now,
                 Error = "Interrupted before the result was known.",
