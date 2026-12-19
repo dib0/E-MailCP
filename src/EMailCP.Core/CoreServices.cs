@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using System.Text;
 using EMailCP.Core.Data;
 using EMailCP.Core.Mail;
 using EMailCP.Core.Security;
@@ -21,6 +22,9 @@ public static class CoreServices
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(configuration);
         ArgumentException.ThrowIfNullOrWhiteSpace(databasePath);
+
+        // .NET only knows Unicode and Latin-1 by itself. A lot of mail uses windows-1252 and other code pages.
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
 
         var connection = new SqliteConnectionStringBuilder { DataSource = databasePath, ForeignKeys = true }.ToString();
         services.AddDbContext<AppDbContext>(o => o.UseSqlite(connection));
