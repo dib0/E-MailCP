@@ -16,6 +16,8 @@ done
 curl -fs "$url/health" | grep -q Healthy
 
 docker exec "$name" emailcp healthcheck
+# Hosting consoles start a shell.
+docker exec "$name" sh -c "emailcp healthcheck"
 docker exec "$name" emailcp user add smoke --generate | grep -q "Password:"
 docker exec "$name" emailcp user list | grep -q "smoke"
 curl -fs "$url/Login" | grep -q "Sign in to E-MailCP"
