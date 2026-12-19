@@ -424,3 +424,9 @@ FodyWeavers.xsd
 
 # Official VS Code C# Dev Kit Extension exclusion
 #*.lscache
+
+# E-MailCP runtime data (database, keys) and generated test output
+/data/
+src/EMailCP.Web/data/
+coverage*.xml
+coverage*.json
