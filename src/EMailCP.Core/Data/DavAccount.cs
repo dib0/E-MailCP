@@ -43,6 +43,10 @@ public sealed class DavCollection
     public string Url { get; set; } = "";
     public string Name { get; set; } = "";
 
+    /// <summary>What the server accepts in it.</summary>
+    public bool HasEvents { get; set; } = true;
+    public bool HasTasks { get; set; }
+
     public bool ReadEnabled { get; set; }
 
     /// <summary>Off by default. Also needs <see cref="ReadEnabled"/>, and permission for the AI client.</summary>

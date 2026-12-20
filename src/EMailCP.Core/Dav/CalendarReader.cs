@@ -56,12 +56,22 @@ public sealed class CalendarReader(AppDbContext db, DavClient client, IOptions<D
     public async Task<IReadOnlyList<DavCollection>> CalendarsAsync(Guid userId, CancellationToken ct) =>
         await Visible(userId).OrderBy(c => c.Account!.DisplayName).ThenBy(c => c.Name).ThenBy(c => c.Id).ToListAsync(ct);
 
-    public Task<bool> AnyAsync(Guid userId, CancellationToken ct) => Visible(userId).AnyAsync(ct);
+    /// <summary>True when there is a calendar with at least this in it, that the user made visible.</summary>
+    public Task<bool> AnyAsync(Guid userId, CancellationToken ct, bool events = false, bool tasks = false, bool writable = false) =>
+        Visible(userId).AnyAsync(c => (!events || c.HasEvents) && (!tasks || c.HasTasks) && (!writable || c.WriteEnabled), ct);
 
     /// <exception cref="RuleException">The calendar does not exist, or the user did not make it visible.</exception>
     public async Task<DavCollection> CalendarAsync(Guid userId, Guid calendarId, CancellationToken ct) =>
         await Visible(userId).FirstOrDefaultAsync(c => c.Id == calendarId, ct)
             ?? throw new RuleException("Unknown calendar. Use an id from list_calendars.");
+
+    /// <exception cref="RuleException">The calendar does not exist, or the user does not allow changes in it.</exception>
+    public async Task<DavCollection> WritableAsync(Guid userId, Guid calendarId, CancellationToken ct)
+    {
+        var calendar = await CalendarAsync(userId, calendarId, ct);
+        return calendar.WriteEnabled ? calendar
+            : throw new RuleException("Changes are turned off for this calendar. The user can turn them on in the portal.");
+    }
 
     /// <summary>The zone for times without one: that of the calendar, or of the first calendar.</summary>
     public async Task<DateTimeZone> ZoneAsync(Guid userId, string? wanted, Guid? calendarId, CancellationToken ct)
@@ -80,7 +90,8 @@ public sealed class CalendarReader(AppDbContext db, DavClient client, IOptions<D
     {
         ArgumentNullException.ThrowIfNull(query);
         CheckPeriod(query.FromUtc, query.ToUtc);
-        var calendars = query.CalendarId is { } id ? [await CalendarAsync(userId, id, ct)] : await CalendarsAsync(userId, ct);
+        IReadOnlyList<DavCollection> calendars = query.CalendarId is { } id ? [await CalendarAsync(userId, id, ct)] :
+            (await CalendarsAsync(userId, ct)).Where(c => c.HasEvents).ToList();
         var entries = new ConcurrentBag<CalendarEntry>();
         var problems = new ConcurrentBag<string>();
         var parallel = new ParallelOptions { MaxDegreeOfParallelism = MaxParallel, CancellationToken = ct };
@@ -193,7 +204,7 @@ public sealed class CalendarReader(AppDbContext db, DavClient client, IOptions<D
         var zone = CalendarTime.Zone(calendar.Account!.TimeZone);
         var all = new List<CalendarEntry>();
         var unreadable = 0;
-        foreach (var resource in await client.QueryAsync(calendar, "VEVENT", fromUtc, toUtc, ct))
+        foreach (var resource in await client.QueryAsync(calendar, "VEVENT", (fromUtc, toUtc), ct))
         {
             ct.ThrowIfCancellationRequested();
             if (CalendarContent.TryParse(resource.Content) is not { } content)

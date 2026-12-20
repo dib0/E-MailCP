@@ -46,8 +46,10 @@ public sealed class DavAccountTests
 
         Assert.Empty(errors);
         var account = (await fixture.Get<DavAccountService>().FindAsync(fixture.UserId, id!.Value, fixture.Ct))!;
-        Assert.Equal(["Home", "Work", "open"], account.Collections.Select(c => c.Name).Order(StringComparer.Ordinal));
+        Assert.Equal(["Home", "Tasks only", "Work", "open"], account.Collections.Select(c => c.Name).Order(StringComparer.Ordinal));
         Assert.All(account.Collections, c => Assert.True(c is { ReadEnabled: true, WriteEnabled: false } && c.Url.EndsWith('/')));
+        Assert.Equal([(true, false), (false, true), (true, false), (true, true)],
+            account.Collections.OrderBy(c => c.Name, StringComparer.Ordinal).Select(c => (c.HasEvents, c.HasTasks)));
         Assert.DoesNotContain(FakeServer.Password, account.PasswordProtected, StringComparison.Ordinal);
     }
 

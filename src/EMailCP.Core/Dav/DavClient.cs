@@ -13,7 +13,7 @@ using Microsoft.Extensions.Options;
 namespace EMailCP.Core.Dav;
 
 /// <summary>A collection as the server describes it.</summary>
-public sealed record FoundCollection(string Url, string Name);
+public sealed record FoundCollection(string Url, string Name, bool HasEvents, bool HasTasks);
 
 /// <param name="Name">Last part of the address within the collection, exactly as the server writes it.</param>
 /// <param name="ETag">Version of the resource, including quotes. Null when the server does not give one.</param>
@@ -84,7 +84,7 @@ public sealed class DavClient(IHttpClientFactory clients, ISecretProtector prote
             if (home is not null)
             {
                 return (await PropFindAsync(account, home, 1, wanted, ct))
-                    .Where(e => e.IsA(Cal + "calendar") && HasEvents(e) && IsTrusted(start, e.Address))
+                    .Where(e => e.IsA(Cal + "calendar") && (Accepts(e, "VEVENT") || Accepts(e, "VTODO")) && IsTrusted(start, e.Address))
                     .Select(Describe)
                     .DistinctBy(c => c.Url)
                     .Take(MaxCollections)
@@ -95,16 +95,17 @@ public sealed class DavClient(IHttpClientFactory clients, ISecretProtector prote
         throw new RuleException("No calendars were found at this address. Check the address with your provider.");
     }
 
-    /// <summary>All resources with a component of this kind (VEVENT) that touches the period.</summary>
+    /// <summary>All resources with a component of this kind (VEVENT or VTODO).</summary>
+    /// <param name="period">Only what touches this period, or null for everything.</param>
     public Task<IReadOnlyList<DavResource>> QueryAsync(
-        DavCollection calendar, string component, DateTime fromUtc, DateTime toUtc, CancellationToken ct)
+        DavCollection calendar, string component, (DateTime FromUtc, DateTime ToUtc)? period, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(calendar);
         var body = new XElement(Cal + "calendar-query",
             new XElement(Dav + "prop", new XElement(Dav + "getetag"), new XElement(Cal + "calendar-data")),
             new XElement(Cal + "filter", new XElement(Cal + "comp-filter", new XAttribute("name", "VCALENDAR"),
-                new XElement(Cal + "comp-filter", new XAttribute("name", component), new XElement(Cal + "time-range",
-                    new XAttribute("start", Stamp(fromUtc)), new XAttribute("end", Stamp(toUtc)))))));
+                new XElement(Cal + "comp-filter", new XAttribute("name", component), period is not { } p ? null
+                    : new XElement(Cal + "time-range", new XAttribute("start", Stamp(p.FromUtc)), new XAttribute("end", Stamp(p.ToUtc)))))));
         return ReportAsync(calendar, body, Cal + "calendar-data", ct);
     }
 
@@ -342,13 +343,14 @@ public sealed class DavClient(IHttpClientFactory clients, ISecretProtector prote
         var url = entry.Address.GetLeftPart(UriPartial.Path);
         var name = entry[Dav + "displayname"]?.Value.Replace('/', '-').Replace('\\', '-');
         return new FoundCollection(url.EndsWith('/') ? url : url + "/", AttachmentService.CleanName(
-            string.IsNullOrWhiteSpace(name) ? Uri.UnescapeDataString(entry.Address.AbsolutePath.TrimEnd('/')) : name));
+            string.IsNullOrWhiteSpace(name) ? Uri.UnescapeDataString(entry.Address.AbsolutePath.TrimEnd('/')) : name),
+            Accepts(entry, "VEVENT"), Accepts(entry, "VTODO"));
     }
 
     /// <summary>A server that does not say what a calendar is for, accepts everything.</summary>
-    private static bool HasEvents(Entry entry) =>
+    private static bool Accepts(Entry entry, string component) =>
         entry[Cal + "supported-calendar-component-set"] is not { HasElements: true } set
-        || set.Elements(Cal + "comp").Any(c => c.Attribute("name")?.Value == "VEVENT");
+        || set.Elements(Cal + "comp").Any(c => c.Attribute("name")?.Value == component);
 
     private static void EnsureSuccess(Answer answer)
     {

@@ -30,6 +30,7 @@ public static class McpSetup
             .WithTools<MailTools>()
             .WithTools<CalendarTools>()
             .WithTools<CalendarChangeTools>()
+            .WithTools<TaskTools>()
             .WithRequestFilters(filters => filters.AddListToolsFilter(next => async (context, ct) =>
             {
                 // A client only sees what it can use. This is only presentation: the services enforce the same rules
@@ -56,9 +57,14 @@ public static class McpSetup
                 && await services.GetRequiredService<MailSender>().AnySendableAsync(ToolInput.UserId(user), ct),
             MailTools.DraftToolName => user.HasScope(OAuthSetup.DraftScope)
                 && await services.GetRequiredService<MailSender>().AnyDraftableAsync(ToolInput.UserId(user), ct),
-            "list_calendars" or "search_events" or "get_event" or "find_free_time" =>
-                user.HasScope(OAuthSetup.CalendarReadScope)
+            "list_calendars" => user.HasScope(OAuthSetup.CalendarReadScope)
                 && await services.GetRequiredService<CalendarReader>().AnyAsync(ToolInput.UserId(user), ct),
+            "search_events" or "get_event" or "find_free_time" => user.HasScope(OAuthSetup.CalendarReadScope)
+                && await services.GetRequiredService<CalendarReader>().AnyAsync(ToolInput.UserId(user), ct, events: true),
+            "search_tasks" => user.HasScope(OAuthSetup.CalendarReadScope)
+                && await services.GetRequiredService<CalendarReader>().AnyAsync(ToolInput.UserId(user), ct, tasks: true),
+            "create_task" or "update_task" or "delete_task" => user.HasScope(OAuthSetup.CalendarWriteScope)
+                && await services.GetRequiredService<CalendarReader>().AnyAsync(ToolInput.UserId(user), ct, tasks: true, writable: true),
             "create_event" or "update_event" or "delete_event" =>
                 user.HasScope(OAuthSetup.CalendarWriteScope)
                 && await services.GetRequiredService<CalendarWriter>().AnyAsync(ToolInput.UserId(user), ct),

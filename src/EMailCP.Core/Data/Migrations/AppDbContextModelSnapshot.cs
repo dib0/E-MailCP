@@ -268,6 +268,12 @@ namespace EMailCP.Core.Data.Migrations
                     b.Property<Guid>("DavAccountId")
                         .HasColumnType("TEXT");
 
+                    b.Property<bool>("HasEvents")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("HasTasks")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasColumnType("TEXT");

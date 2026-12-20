@@ -51,8 +51,7 @@ public sealed class CalendarWriter(
         DavCollection Calendar, DavResource Resource, Calendar Content, DateTimeZone Zone, IReadOnlyList<string> People);
 
     /// <summary>True when the user allows changes in at least one calendar.</summary>
-    public Task<bool> AnyAsync(Guid userId, CancellationToken ct) => db.DavCollections.AnyAsync(c =>
-        c.ReadEnabled && c.WriteEnabled && c.Account!.IsEnabled && c.Account.UserId == userId, ct);
+    public Task<bool> AnyAsync(Guid userId, CancellationToken ct) => reader.AnyAsync(userId, ct, events: true, writable: true);
 
     /// <summary>True when the user also allows invitations for one of those calendars.</summary>
     public Task<bool> AnyInvitableAsync(Guid userId, CancellationToken ct) => db.DavCollections.AnyAsync(c =>
@@ -63,7 +62,12 @@ public sealed class CalendarWriter(
         Guid userId, Guid calendarId, EventInput input, ChangeCaller caller, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(input);
-        var calendar = await WritableAsync(userId, calendarId, ct);
+        var calendar = await reader.WritableAsync(userId, calendarId, ct);
+        if (!calendar.HasEvents)
+        {
+            throw new RuleException("This is a list of tasks, which cannot hold events.");
+        }
+
         var zone = CalendarTime.Zone(input.TimeZone ?? calendar.Account!.TimeZone);
         if (CalendarReader.Clean(input.Title) is null || CalendarReader.Clean(input.Start) is null)
         {
@@ -214,20 +218,13 @@ public sealed class CalendarWriter(
         }
     }
 
-    private async Task<DavCollection> WritableAsync(Guid userId, Guid calendarId, CancellationToken ct)
-    {
-        var calendar = await reader.CalendarAsync(userId, calendarId, ct);
-        return calendar.WriteEnabled ? calendar
-            : throw new RuleException("Changes are turned off for this calendar. The user can turn them on in the portal.");
-    }
-
     private async Task<Loaded> LoadAsync(Guid userId, ItemId id, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(id);
-        var calendar = await WritableAsync(userId, id.CalendarId, ct);
+        var calendar = await reader.WritableAsync(userId, id.CalendarId, ct);
         var resource = await client.GetAsync(calendar, id.Name, ct) ?? throw new RuleException("This event no longer exists.");
         if (CalendarContent.TryParse(resource.Content) is not { } content
-            || content.Events.Any(e => e.Start is null || !CalendarContent.IsReasonable(e)))
+            || content.Events.Count == 0 || content.Events.Any(e => e.Start is null || !CalendarContent.IsReasonable(e)))
         {
             throw new RuleException("This event cannot be read completely, so it cannot be changed safely.");
         }
@@ -395,20 +392,26 @@ public sealed class CalendarWriter(
             return;
         }
 
-        item.Start = new CalDateTime(CalendarTime.ToLocal(start.Utc, zone), zone.Id, true);
-        item.End = new CalDateTime(CalendarTime.ToLocal(end.Utc, zone), zone.Id, true);
+        item.Start = Time(content, start, zone);
+        item.End = Time(content, end, zone);
+    }
+
+    /// <summary>The time as it is stored. Adds the rules of the zone to the calendar, because not every program knows them.</summary>
+    internal static CalDateTime Time(Calendar content, GivenTime given, DateTimeZone zone)
+    {
         if (zone.Id != CalDateTime.UtcTzId && content.TimeZones.All(z => z.TzId != zone.Id))
         {
-            content.AddTimeZone(zone.Id, new DateTime(start.Local.Year, 1, 1, 0, 0, 0, DateTimeKind.Unspecified), false);
+            content.AddTimeZone(zone.Id, new DateTime(given.Local.Year, 1, 1, 0, 0, 0, DateTimeKind.Unspecified), false);
         }
+
+        return new CalDateTime(CalendarTime.ToLocal(given.Utc, zone), zone.Id, true);
     }
 
     private static void SetTexts(CalendarEvent item, EventInput input)
     {
         if (input.Title is not null)
         {
-            item.Summary = Text(input.Title.ReplaceLineEndings(" "), MaxLine, "title")
-                ?? throw new RuleException("The title cannot be empty.");
+            item.Summary = Title(input.Title);
         }
 
         if (input.Location is not null)
@@ -418,9 +421,14 @@ public sealed class CalendarWriter(
 
         if (input.Description is not null)
         {
-            item.Description = Text(input.Description.ReplaceLineEndings("\n"), MaxDescription, "description");
+            item.Description = Description(input.Description);
         }
     }
+
+    internal static string Title(string text) => Text(text.ReplaceLineEndings(" "), MaxLine, "title")
+        ?? throw new RuleException("The title cannot be empty.");
+
+    internal static string? Description(string text) => Text(text.ReplaceLineEndings("\n"), MaxDescription, "description");
 
     private static string? Text(string value, int max, string name)
     {
@@ -488,7 +496,7 @@ public sealed class CalendarWriter(
             new Change(userId, loaded.Calendar.DavAccountId, caller.Name, action, loaded.Calendar.Name, title), limit,
             () => client.PutAsync(loaded.Calendar, loaded.Resource.Name, Serialize(loaded.Content), loaded.Resource, ct), ct);
 
-    private static string Serialize(Calendar content) => new CalendarSerializer().SerializeToString(content)
+    internal static string Serialize(Calendar content) => new CalendarSerializer().SerializeToString(content)
         ?? throw new RuleException("The event could not be written.");
 
     private static CalendarEntry Result(Calendar content, string? occurrence, DavCollection calendar, string name) =>

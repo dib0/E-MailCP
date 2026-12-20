@@ -144,6 +144,7 @@ public sealed class DavAccountService(AppDbContext db, ISecretProtector protecto
             if (known.TryGetValue(item.Url, out var collection))
             {
                 collection.Name = item.Name;
+                (collection.HasEvents, collection.HasTasks) = (item.HasEvents, item.HasTasks);
                 continue;
             }
 
@@ -154,6 +155,8 @@ public sealed class DavAccountService(AppDbContext db, ISecretProtector protecto
                 DavAccountId = account.Id,
                 Url = item.Url,
                 Name = item.Name,
+                HasEvents = item.HasEvents,
+                HasTasks = item.HasTasks,
                 ReadEnabled = isFirst,
             });
         }

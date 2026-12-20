@@ -24,7 +24,8 @@ public sealed class CalendarTools(CalendarReader reader, TimeProvider time)
     private const string ZoneHelp =
         "IANA time zone for the times in the question and the answer, for example Europe/Amsterdam. Normally left out: then it is the zone the user set.";
 
-    public sealed record CalendarInfo(string CalendarId, string Name, string Account, string TimeZone, bool CanChange);
+    public sealed record CalendarInfo(string CalendarId, string Name, string Account, string TimeZone,
+        bool Events, bool Tasks, bool CanChange);
 
     public sealed record CalendarList(string Now, string TimeZone, IReadOnlyList<CalendarInfo> Calendars);
 
@@ -44,14 +45,14 @@ public sealed class CalendarTools(CalendarReader reader, TimeProvider time)
     public sealed record FreeTime(string TimeZone, IReadOnlyList<FreeSlot> Slots);
 
     [McpServerTool(Name = "list_calendars", Title = "List calendars", ReadOnly = true, Idempotent = true, OpenWorld = false)]
-    [Description("Lists the calendars the user shares with you, and the current time in the user's time zone.")]
+    [Description("Lists the calendars and task lists the user shares with you, and the current time in the user's time zone.")]
     public Task<CalendarList> ListCalendarsAsync(ClaimsPrincipal user, CancellationToken ct) => RunAsync(user, async userId =>
     {
         var calendars = await reader.CalendarsAsync(userId, ct);
         var mayChange = user.HasScope(OAuthSetup.CalendarWriteScope);
         var zone = await reader.ZoneAsync(userId, null, null, ct);
         return new CalendarList(CalendarTime.Format(Now, zone), zone.Id, calendars.Select(c =>
-            new CalendarInfo(c.Id.ToString(), c.Name, c.Account!.DisplayName, c.Account.TimeZone,
+            new CalendarInfo(c.Id.ToString(), c.Name, c.Account!.DisplayName, c.Account.TimeZone, c.HasEvents, c.HasTasks,
                 mayChange && c.WriteEnabled)).ToList());
     });
 
