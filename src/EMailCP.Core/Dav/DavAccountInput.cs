@@ -17,6 +17,10 @@ public sealed class DavAccountInput : IValidatableObject
     [Display(Name = "Server address")]
     public string ServerUrl { get; set; } = "";
 
+    [StringLength(1000)]
+    [Display(Name = "Contacts address")]
+    public string? ContactsUrl { get; set; }
+
     [Required, StringLength(254)]
     [Display(Name = "User name")]
     public string Username { get; set; } = "";
@@ -49,15 +53,14 @@ public sealed class DavAccountInput : IValidatableObject
 
     public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
     {
-        if (!TryParseServer(ServerUrl, out var server))
+        if (Problem(ServerUrl) is { } problem)
         {
-            yield return new ValidationResult(
-                "Enter an address that starts with https://, without a user name or question mark.", [nameof(ServerUrl)]);
+            yield return new ValidationResult(problem, [nameof(ServerUrl)]);
         }
-        else if (server.Scheme == Uri.UriSchemeHttp && !IsLocal(server))
+
+        if (!string.IsNullOrWhiteSpace(ContactsUrl) && Problem(ContactsUrl) is { } contactsProblem)
         {
-            yield return new ValidationResult(
-                "Use https://. Only servers on the local network may use http://.", [nameof(ServerUrl)]);
+            yield return new ValidationResult(contactsProblem, [nameof(ContactsUrl)]);
         }
 
         if (DateTimeZoneProviders.Tzdb.GetZoneOrNull(TimeZone) is null)
@@ -76,6 +79,11 @@ public sealed class DavAccountInput : IValidatableObject
             yield return new ValidationResult("A user name cannot contain a colon.", [nameof(Username)]);
         }
     }
+
+    private static string? Problem(string address) =>
+        !TryParseServer(address, out var server) ? "Enter an address that starts with https://, without a user name or question mark."
+        : server.Scheme == Uri.UriSchemeHttp && !IsLocal(server) ? "Use https://. Only servers on the local network may use http://."
+        : null;
 
     internal static bool TryParseServer(string? value, out Uri server) =>
         Uri.TryCreate(value?.Trim(), UriKind.Absolute, out server!)
@@ -105,6 +113,7 @@ public sealed class DavAccountInput : IValidatableObject
         {
             DisplayName = account.DisplayName,
             ServerUrl = account.ServerUrl,
+            ContactsUrl = account.ContactsUrl,
             Username = account.Username,
             TimeZone = account.TimeZone,
             InvitationsEnabled = account.InvitationsEnabled,
@@ -115,6 +124,7 @@ public sealed class DavAccountInput : IValidatableObject
                 {
                     Id = c.Id,
                     Name = c.Name,
+                    IsContacts = c.HasContacts,
                     ReadEnabled = c.ReadEnabled,
                     WriteEnabled = c.WriteEnabled,
                 }).ToList(),
@@ -128,6 +138,7 @@ public sealed class CollectionInput
 
     /// <summary>Only shown, never stored.</summary>
     public string? Name { get; set; }
+    public bool IsContacts { get; set; }
     public bool ReadEnabled { get; set; }
     public bool WriteEnabled { get; set; }
 }

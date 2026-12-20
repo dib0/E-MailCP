@@ -215,6 +215,9 @@ namespace EMailCP.Core.Data.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("ContactsUrl")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("DisplayName")
                         .IsRequired()
                         .HasMaxLength(100)
@@ -267,6 +270,9 @@ namespace EMailCP.Core.Data.Migrations
 
                     b.Property<Guid>("DavAccountId")
                         .HasColumnType("TEXT");
+
+                    b.Property<bool>("HasContacts")
+                        .HasColumnType("INTEGER");
 
                     b.Property<bool>("HasEvents")
                         .HasColumnType("INTEGER");

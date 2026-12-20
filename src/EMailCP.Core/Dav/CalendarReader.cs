@@ -234,7 +234,7 @@ public sealed class CalendarReader(AppDbContext db, DavClient client, IOptions<D
     }
 
     private IQueryable<DavCollection> Visible(Guid userId) => db.DavCollections.AsNoTracking().Include(c => c.Account)
-        .Where(c => c.ReadEnabled && c.Account!.IsEnabled && c.Account.UserId == userId);
+        .Where(c => !c.HasContacts && c.ReadEnabled && c.Account!.IsEnabled && c.Account.UserId == userId);
 
     private static bool Contains(CalendarEntry entry, string term) =>
         new[] { entry.Title, entry.Location, entry.Description }

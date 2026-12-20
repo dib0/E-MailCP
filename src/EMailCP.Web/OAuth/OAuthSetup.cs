@@ -24,6 +24,7 @@ public static class OAuthSetup
     public const string DraftScope = "mail.draft";
     public const string CalendarReadScope = "calendar.read";
     public const string CalendarWriteScope = "calendar.write";
+    public const string ContactsScope = "contacts.read";
     public const string McpPolicy = "mcp";
 
     public static IReadOnlyList<OptionalScope> Optional { get; } =
@@ -33,6 +34,7 @@ public static class OAuthSetup
         new(CalendarReadScope, "allow_calendar", "Also allow reading the calendars that I share with AI clients", "Read calendars"),
         new(CalendarWriteScope, "allow_calendar_write", "Also allow changing calendars, where I turned changing on",
             "Change calendars", CalendarReadScope),
+        new(ContactsScope, "allow_contacts", "Also allow reading the address books that I share with AI clients", "Read contacts"),
     ];
 
     public static IReadOnlyList<string> AllScopes { get; } = [ReadScope, .. Optional.Select(o => o.Name)];

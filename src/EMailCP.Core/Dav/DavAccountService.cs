@@ -60,7 +60,8 @@ public sealed class DavAccountService(AppDbContext db, ISecretProtector protecto
 
         // Like for mail: a stored password never follows to another server.
         _ = DavAccountInput.TryParseServer(input.ServerUrl, out var server);
-        var moved = server.AbsoluteUri != account.ServerUrl;
+        var contacts = DavAccountInput.TryParseServer(input.ContactsUrl, out var other) ? other.AbsoluteUri : null;
+        var moved = server.AbsoluteUri != account.ServerUrl || (contacts is not null && contacts != account.ContactsUrl);
         var username = input.Username.Trim();
         var hasPassword = !string.IsNullOrEmpty(input.Password);
         if (!hasPassword && moved)
@@ -70,9 +71,10 @@ public sealed class DavAccountService(AppDbContext db, ISecretProtector protecto
                 : "Enter the password again, because the server address changed.");
         }
 
-        var reconnect = moved || hasPassword || username != account.Username;
+        var reconnect = moved || contacts != account.ContactsUrl || hasPassword || username != account.Username;
         account.DisplayName = input.DisplayName.Trim();
         account.ServerUrl = server.AbsoluteUri;
+        account.ContactsUrl = contacts;
         account.Username = username;
         account.TimeZone = input.TimeZone;
         account.InvitationsEnabled = input.InvitationsEnabled;
@@ -88,8 +90,8 @@ public sealed class DavAccountService(AppDbContext db, ISecretProtector protecto
         {
             if (input.Collections.FirstOrDefault(c => c.Id == collection.Id) is { } wanted)
             {
-                collection.ReadEnabled = wanted.ReadEnabled || wanted.WriteEnabled;
-                collection.WriteEnabled = wanted.WriteEnabled;
+                collection.WriteEnabled = wanted.WriteEnabled && !collection.HasContacts;
+                collection.ReadEnabled = wanted.ReadEnabled || collection.WriteEnabled;
             }
         }
 
@@ -118,7 +120,8 @@ public sealed class DavAccountService(AppDbContext db, ISecretProtector protecto
         {
             if (reconnect)
             {
-                Merge(account, await client.FindCalendarsAsync(account, ct), isFirst);
+                var calendars = await client.FindCalendarsAsync(account, ct);
+                Merge(account, calendars, await client.FindAddressBooksAsync(account, ct), isFirst);
             }
 
             await db.SaveChangesAsync(ct);
@@ -135,20 +138,24 @@ public sealed class DavAccountService(AppDbContext db, ISecretProtector protecto
         }
     }
 
-    private void Merge(DavAccount account, IReadOnlyList<FoundCollection> found, bool isFirst)
+    /// <param name="books">Null when it is unknown which there are; then nothing changes.</param>
+    private void Merge(DavAccount account, IReadOnlyList<FoundCollection> calendars, IReadOnlyList<FoundCollection>? books, bool isFirst)
     {
         var known = account.Collections.ToDictionary(c => c.Url);
-        db.DavCollections.RemoveRange(known.Values.ExceptBy(found.Select(f => f.Url), c => c.Url));
+        var found = calendars.Concat(books ?? []).DistinctBy(c => c.Url).ToList();
+        db.DavCollections.RemoveRange(known.Values.ExceptBy(found.Select(f => f.Url), c => c.Url)
+            .Where(c => books is not null || !c.HasContacts));
         foreach (var item in found)
         {
             if (known.TryGetValue(item.Url, out var collection))
             {
                 collection.Name = item.Name;
-                (collection.HasEvents, collection.HasTasks) = (item.HasEvents, item.HasTasks);
+                (collection.HasEvents, collection.HasTasks, collection.HasContacts) = (item.HasEvents, item.HasTasks, item.HasContacts);
                 continue;
             }
 
-            // Reading is why somebody adds an account. Calendars that appear later must be turned on by the user.
+            // Reading calendars is why somebody adds an account. Contacts, and calendars that appear later, must be
+            // turned on by the user.
             db.DavCollections.Add(new DavCollection
             {
                 Id = Guid.NewGuid(),
@@ -157,7 +164,8 @@ public sealed class DavAccountService(AppDbContext db, ISecretProtector protecto
                 Name = item.Name,
                 HasEvents = item.HasEvents,
                 HasTasks = item.HasTasks,
-                ReadEnabled = isFirst,
+                HasContacts = item.HasContacts,
+                ReadEnabled = isFirst && !item.HasContacts,
             });
         }
     }

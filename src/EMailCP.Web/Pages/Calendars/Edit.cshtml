@@ -21,6 +21,12 @@
             <span class="muted">Your provider calls this the CalDAV address. The address of the server is usually enough.</span>
             <span asp-validation-for="Input.ServerUrl"></span>
         </div>
+        <div class="field">
+            <label asp-for="Input.ContactsUrl"></label>
+            <input asp-for="Input.ContactsUrl" type="url" placeholder="same server">
+            <span class="muted">Only needed when your provider has another address for contacts (CardDAV). It gets the same user name and password.</span>
+            <span asp-validation-for="Input.ContactsUrl"></span>
+        </div>
         <div class="grid">
             <div class="field">
                 <label asp-for="Input.Username"></label>
@@ -47,19 +53,25 @@
             <h2>What may AI clients do?</h2>
             <div class="scroll">
                 <table>
-                    <thead><tr><th>Calendar</th><th>Read</th><th>Change</th></tr></thead>
+                    <thead><tr><th>Calendar or address book</th><th>Read</th><th>Change</th></tr></thead>
                     <tbody>
                         @for (var i = 0; i < Model.Input.Collections.Count; i++)
                         {
                             var name = Model.Input.Collections[i].Name;
                             <tr>
                                 <td>
-                                    @name
+                                    @name @(Model.Input.Collections[i].IsContacts ? "(contacts)" : "")
                                     <input type="hidden" asp-for="Input.Collections[i].Id">
                                     <input type="hidden" asp-for="Input.Collections[i].Name">
+                                    <input type="hidden" asp-for="Input.Collections[i].IsContacts">
                                 </td>
                                 <td><input asp-for="Input.Collections[i].ReadEnabled" aria-label="Read @name"></td>
-                                <td><input asp-for="Input.Collections[i].WriteEnabled" aria-label="Change @name"></td>
+                                <td>
+                                    @if (!Model.Input.Collections[i].IsContacts)
+                                    {
+                                        <input asp-for="Input.Collections[i].WriteEnabled" aria-label="Change @name">
+                                    }
+                                </td>
                             </tr>
                         }
                     </tbody>

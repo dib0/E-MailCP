@@ -14,6 +14,7 @@ public sealed class FakeDavServer : IAsyncDisposable
 {
     private static readonly XNamespace D = "DAV:";
     private static readonly XNamespace C = "urn:ietf:params:xml:ns:caldav";
+    private static readonly XNamespace V = "urn:ietf:params:xml:ns:carddav";
     private readonly WebApplication _app;
     private int _version;
 
@@ -49,6 +50,9 @@ public sealed class FakeDavServer : IAsyncDisposable
         ["home"] = new Folder("Home", "calendar"),
     };
 
+    /// <summary>Address books. A server without them does not mention them.</summary>
+    public ConcurrentDictionary<string, Folder> Books { get; } = new();
+
     public ConcurrentQueue<(string Method, string Path, string Body)> Requests { get; } = new();
 
     /// <summary>Takes over a request when it returns true.</summary>
@@ -83,13 +87,19 @@ public sealed class FakeDavServer : IAsyncDisposable
 
         var path = request.Path.Value!;
         var parts = path.Trim('/').Split('/');
-        if (path == "/.well-known/caldav")
+        if (path is "/.well-known/caldav" or "/.well-known/carddav")
         {
             context.Response.Redirect("/dav/", permanent: true);
         }
         else if (request.Method == "PROPFIND")
         {
             await PropFindAsync(context, path);
+        }
+        else if (parts is ["dav", "card", var book] && request.Method == "REPORT" && Books.TryGetValue(book, out var cards))
+        {
+            await AnswerAsync(context, XDocument.Parse(body).Descendants(D + "href").Select(h => h.Value)
+                .Where(h => cards.Items.ContainsKey(h.Split('/')[^1]))
+                .Select(h => Response(h, new XElement(V + "address-data", cards.Items[h.Split('/')[^1]].Content))).ToArray());
         }
         else if (parts is ["dav", "cal", var folder, ..] && Folders.TryGetValue(folder, out var found))
         {
@@ -113,7 +123,12 @@ public sealed class FakeDavServer : IAsyncDisposable
                 await AnswerAsync(context, Response(path, new XElement(D + "current-user-principal", new XElement(D + "href", "/dav/me/"))));
                 break;
             case "/dav/me/":
-                await AnswerAsync(context, Response(path, new XElement(C + "calendar-home-set", new XElement(D + "href", "/dav/cal/"))));
+                await AnswerAsync(context, Response(path, new XElement(C + "calendar-home-set", new XElement(D + "href", "/dav/cal/")),
+                    Books.IsEmpty ? new XElement(D + "x") : new XElement(V + "addressbook-home-set", new XElement(D + "href", "/dav/card/"))));
+                break;
+            case "/dav/card/":
+                await AnswerAsync(context, Books.Select(b => Response($"/dav/card/{b.Key}/", new XElement(D + "displayname", b.Value.Name),
+                    new XElement(D + "resourcetype", new XElement(D + "collection"), new XElement(V + "addressbook")))).ToArray());
                 break;
             case "/dav/cal/":
                 await AnswerAsync(context, Folders.Select(f => Describe(f.Key, f.Value))
@@ -121,6 +136,13 @@ public sealed class FakeDavServer : IAsyncDisposable
                 break;
             default:
                 var key = path.Trim('/').Split('/')[^1];
+                if (path.StartsWith("/dav/card/", StringComparison.Ordinal) && Books.TryGetValue(key, out var cards))
+                {
+                    await AnswerAsync(context, cards.Items.Keys.Select(k => path + k).Prepend(path)
+                        .Select(h => Response(h, new XElement(D + "getetag", "\"1\""))).ToArray());
+                    break;
+                }
+
                 if (path.StartsWith("/dav/cal/", StringComparison.Ordinal) && Folders.TryGetValue(key, out var folder))
                 {
                     await AnswerAsync(context, Describe(key, folder));

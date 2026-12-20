@@ -53,6 +53,7 @@ public static class CoreServices
         services.AddScoped<CalendarReader>();
         services.AddScoped<CalendarWriter>();
         services.AddScoped<TaskService>();
+        services.AddScoped<ContactReader>();
         services.AddScoped<ChangeRecorder>();
 
         // DavClient follows redirects itself, because a password may not go to every address.

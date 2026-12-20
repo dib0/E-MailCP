@@ -13,14 +13,14 @@ using Microsoft.Extensions.Options;
 namespace EMailCP.Core.Dav;
 
 /// <summary>A collection as the server describes it.</summary>
-public sealed record FoundCollection(string Url, string Name, bool HasEvents, bool HasTasks);
+public sealed record FoundCollection(string Url, string Name, bool HasEvents, bool HasTasks, bool HasContacts = false);
 
 /// <param name="Name">Last part of the address within the collection, exactly as the server writes it.</param>
 /// <param name="ETag">Version of the resource, including quotes. Null when the server does not give one.</param>
 public sealed record DavResource(string Name, string? ETag, string Content);
 
 /// <summary>
-/// The part of WebDAV and CalDAV (RFC 4918 and 4791) that is needed here. The only place where calendar passwords
+/// The part of WebDAV, CalDAV and CardDAV (RFC 4918, 4791 and 6352) that is needed here. The only place where calendar passwords
 /// are decrypted, and they only go to the server the user entered.
 /// </summary>
 public sealed class DavClient(IHttpClientFactory clients, ISecretProtector protector, IOptions<DavOptions> options)
@@ -31,6 +31,7 @@ public sealed class DavClient(IHttpClientFactory clients, ISecretProtector prote
 
     private static readonly XNamespace Dav = "DAV:";
     private static readonly XNamespace Cal = "urn:ietf:params:xml:ns:caldav";
+    private static readonly XNamespace Card = "urn:ietf:params:xml:ns:carddav";
     private static readonly HttpMethod PropFind = new("PROPFIND");
     private static readonly HttpMethod Report = new("REPORT");
 
@@ -54,14 +55,42 @@ public sealed class DavClient(IHttpClientFactory clients, ISecretProtector prote
     public async Task<IReadOnlyList<FoundCollection>> FindCalendarsAsync(DavAccount account, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(account);
-        var start = new Uri(account.ServerUrl);
+        return await DiscoverAsync(account, new Uri(account.ServerUrl), "/.well-known/caldav", Cal + "calendar-home-set", Cal + "calendar", ct)
+            is { } found
+            ? found.Where(e => Accepts(e, "VEVENT") || Accepts(e, "VTODO")).Select(Describe).DistinctBy(c => c.Url).Take(MaxCollections).ToList()
+            : throw new RuleException("No calendars were found at this address. Check the address with your provider.");
+    }
+
+    /// <summary>Finds the address books. Null when that failed and the user did not ask for them explicitly.</summary>
+    /// <exception cref="RuleException">There is nothing at the separate address that the user entered for contacts.</exception>
+    public async Task<IReadOnlyList<FoundCollection>?> FindAddressBooksAsync(DavAccount account, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(account);
+        try
+        {
+            var found = await DiscoverAsync(account, new Uri(account.ContactsUrl ?? account.ServerUrl), "/.well-known/carddav",
+                Card + "addressbook-home-set", Card + "addressbook", ct);
+            return found is null && account.ContactsUrl is not null
+                ? throw new RuleException("No address books were found at the contacts address. Check it with your provider.")
+                : (found ?? []).Select(Describe).DistinctBy(c => c.Url).Take(MaxCollections).ToList();
+        }
+        catch (RuleException) when (account.ContactsUrl is null)
+        {
+            // Many calendar servers have no contacts, and answer in all kinds of ways.
+            return null;
+        }
+    }
+
+    /// <summary>Collections of one type. Null when the server has no place for them.</summary>
+    private async Task<List<Entry>?> DiscoverAsync(
+        DavAccount account, Uri start, string wellKnown, XName homeSet, XName type, CancellationToken ct)
+    {
         XName[] wanted =
         [
-            Dav + "resourcetype", Dav + "displayname", Dav + "current-user-principal",
-            Cal + "calendar-home-set", Cal + "supported-calendar-component-set",
+            Dav + "resourcetype", Dav + "displayname", Dav + "current-user-principal", homeSet, Cal + "supported-calendar-component-set",
         ];
 
-        foreach (var address in new[] { start, new Uri(start, "/.well-known/caldav"), new Uri(start, "/") }.Distinct())
+        foreach (var address in new[] { start, new Uri(start, wellKnown), new Uri(start, "/") }.Distinct())
         {
             var entry = (await PropFindAsync(account, address, 0, wanted, ct)).FirstOrDefault();
             if (entry is null)
@@ -69,30 +98,45 @@ public sealed class DavClient(IHttpClientFactory clients, ISecretProtector prote
                 continue;
             }
 
-            if (entry.IsA(Cal + "calendar"))
+            if (entry.IsA(type))
             {
-                return [Describe(entry)];
+                return [entry];
             }
 
-            var home = entry.Link(Cal + "calendar-home-set");
+            var home = entry.Link(homeSet);
             if (home is null && entry.Link(Dav + "current-user-principal") is { } principal)
             {
-                home = (await PropFindAsync(account, principal, 0, [Cal + "calendar-home-set"], ct))
-                    .FirstOrDefault()?.Link(Cal + "calendar-home-set");
+                home = (await PropFindAsync(account, principal, 0, [homeSet], ct)).FirstOrDefault()?.Link(homeSet);
             }
 
             if (home is not null)
             {
                 return (await PropFindAsync(account, home, 1, wanted, ct))
-                    .Where(e => e.IsA(Cal + "calendar") && (Accepts(e, "VEVENT") || Accepts(e, "VTODO")) && IsTrusted(start, e.Address))
-                    .Select(Describe)
-                    .DistinctBy(c => c.Url)
-                    .Take(MaxCollections)
-                    .ToList();
+                    .Where(e => e.IsA(type) && IsTrusted(start, e.Address)).ToList();
             }
         }
 
-        throw new RuleException("No calendars were found at this address. Check the address with your provider.");
+        return null;
+    }
+
+    /// <summary>The names of all resources in a collection.</summary>
+    public async Task<IReadOnlyList<string>> ListNamesAsync(DavCollection collection, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(collection);
+        var root = new Uri(collection.Url);
+        var answer = await SendAsync(collection.Account!, PropFind, root, 1,
+            new XElement(Dav + "propfind", new XElement(Dav + "prop", new XElement(Dav + "getetag"))), ct);
+        EnsureSuccess(answer);
+        return Parse(answer).Select(e => NameIn(root, e.Address)).OfType<string>().Distinct().ToList();
+    }
+
+    /// <summary>The contacts with these names. Contacts that are gone are left out.</summary>
+    public Task<IReadOnlyList<DavResource>> GetContactsAsync(DavCollection book, IEnumerable<string> names, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(book);
+        return ReportAsync(book, new XElement(Card + "addressbook-multiget",
+            new XElement(Dav + "prop", new XElement(Dav + "getetag"), new XElement(Card + "address-data")),
+            names.Select(n => new XElement(Dav + "href", Address(book, n).AbsolutePath))), Card + "address-data", ct);
     }
 
     /// <summary>All resources with a component of this kind (VEVENT or VTODO).</summary>
@@ -212,14 +256,14 @@ public sealed class DavClient(IHttpClientFactory clients, ISecretProtector prote
     private async Task<Answer> SendAsync(DavAccount account, HttpMethod method, Uri address, int? depth, XElement? body,
         CancellationToken ct, string? calendar = null, string? version = null)
     {
-        var entered = new Uri(account.ServerUrl);
+        var entered = new[] { account.ServerUrl, account.ContactsUrl }.OfType<string>().Select(u => new Uri(u)).ToList();
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(_options.TimeoutSeconds));
         try
         {
             for (var i = 0; i <= MaxRedirects; i++)
             {
-                if (!IsTrusted(entered, address))
+                if (!entered.Exists(e => IsTrusted(e, address)))
                 {
                     throw new RuleException($"The server refers to another address: {address.GetLeftPart(UriPartial.Authority)}. "
                         + "If you trust it, enter that address for this account.");
@@ -340,11 +384,12 @@ public sealed class DavClient(IHttpClientFactory clients, ISecretProtector prote
 
     private static FoundCollection Describe(Entry entry)
     {
+        var isContacts = entry.IsA(Card + "addressbook");
         var url = entry.Address.GetLeftPart(UriPartial.Path);
         var name = entry[Dav + "displayname"]?.Value.Replace('/', '-').Replace('\\', '-');
         return new FoundCollection(url.EndsWith('/') ? url : url + "/", AttachmentService.CleanName(
             string.IsNullOrWhiteSpace(name) ? Uri.UnescapeDataString(entry.Address.AbsolutePath.TrimEnd('/')) : name),
-            Accepts(entry, "VEVENT"), Accepts(entry, "VTODO"));
+            !isContacts && Accepts(entry, "VEVENT"), !isContacts && Accepts(entry, "VTODO"), isContacts);
     }
 
     /// <summary>A server that does not say what a calendar is for, accepts everything.</summary>

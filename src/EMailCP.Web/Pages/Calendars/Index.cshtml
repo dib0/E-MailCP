@@ -9,7 +9,7 @@
 {
     <div class="card">
         <h2>No calendars yet</h2>
-        <p>Add a calendar server (CalDAV) to make your calendars available to your AI assistant.</p>
+        <p>Add a calendar server (CalDAV) to make your calendars, tasks and contacts available to your AI assistant.</p>
     </div>
 }
 @foreach (var account in Model.Accounts)
@@ -29,7 +29,7 @@
             @foreach (var item in account.Collections.OrderBy(c => c.Name, StringComparer.OrdinalIgnoreCase))
             {
                 <li class="row">
-                    <span class="grow">@item.Name</span>
+                    <span class="grow">@item.Name @(item.HasContacts ? "(contacts)" : "")</span>
                     <span class="badge @(item.ReadEnabled && !item.WriteEnabled ? "" : "off")">@IndexModel.Access(item)</span>
                 </li>
             }
@@ -44,4 +44,4 @@
         </div>
     </section>
 }
-<p class="muted">Calendars are read from the server when your assistant asks for them. E-MailCP keeps no copy.</p>
+<p class="muted">Calendars and contacts are read from the server when your assistant asks for them. E-MailCP keeps no copy.</p>

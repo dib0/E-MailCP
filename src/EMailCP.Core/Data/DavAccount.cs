@@ -9,6 +9,9 @@ public sealed class DavAccount
 
     public string DisplayName { get; set; } = "";
     public string ServerUrl { get; set; } = "";
+
+    /// <summary>Only for providers that keep contacts at another address (CardDAV). It gets the same password.</summary>
+    public string? ContactsUrl { get; set; }
     public string Username { get; set; } = "";
 
     /// <summary>Encrypted with the data protection keys; never shown in the portal or over MCP.</summary>
@@ -32,7 +35,7 @@ public sealed class DavAccount
     public List<DavCollection> Collections { get; } = [];
 }
 
-/// <summary>One calendar of an account, with what the user allows AI clients to do with it.</summary>
+/// <summary>One calendar or address book of an account, with what the user allows AI clients to do with it.</summary>
 public sealed class DavCollection
 {
     public Guid Id { get; set; }
@@ -46,6 +49,9 @@ public sealed class DavCollection
     /// <summary>What the server accepts in it.</summary>
     public bool HasEvents { get; set; } = true;
     public bool HasTasks { get; set; }
+
+    /// <summary>It is an address book. Those can only be read.</summary>
+    public bool HasContacts { get; set; }
 
     public bool ReadEnabled { get; set; }
 

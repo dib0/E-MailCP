@@ -16,6 +16,9 @@ public sealed class DavOptions
     /// <summary>Most events in one answer. A repeating event counts once for every time it takes place.</summary>
     [Range(1, 5000)] public int MaxEvents { get; set; } = 500;
 
+    /// <summary>Most contacts that are searched in one address book.</summary>
+    [Range(1, 100_000)] public int MaxContacts { get; set; } = 5000;
+
     /// <summary>For each calendar account.</summary>
     [Range(1, 10_000)] public int MaxChangesPerHour { get; set; } = 60;
 
