@@ -1,8 +1,14 @@
 @page
+@using EMailCP.Core.SignIn
+@inject Microsoft.Extensions.Options.IOptions<ProviderSignInOptions> Providers
 @model IndexModel
 @{ ViewData["Title"] = "Calendars"; }
 <div class="row title">
     <h1 class="grow">Calendar accounts</h1>
+    @foreach (var (key, provider) in Providers.Value.Configured(forCalendars: true))
+    {
+        <a class="button secondary" asp-page="/SignIn/Start" asp-route-provider="@key" asp-route-calendars="true">Sign in with @provider.Name</a>
+    }
     <a class="button" asp-page="/Calendars/Edit">Add account</a>
 </div>
 @if (Model.Accounts.Count == 0)
@@ -36,6 +42,10 @@
         </ul>
         <div class="row">
             <a class="button secondary" asp-page="/Calendars/Edit" asp-route-id="@account.Id">Edit</a>
+            @if (account.Login is not null)
+            {
+                <a class="button secondary" asp-page="/SignIn/Start" asp-route-provider="@account.Login.Provider" asp-route-calendars="true">Sign in again</a>
+            }
             <form method="post" asp-page-handler="Refresh" asp-route-id="@account.Id"><button class="secondary">Look for new calendars</button></form>
             <form method="post" asp-page-handler="Delete" asp-route-id="@account.Id"
                   data-confirm="Remove @account.DisplayName? Nothing changes on the calendar server.">

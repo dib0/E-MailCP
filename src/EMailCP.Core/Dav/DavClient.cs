@@ -8,6 +8,7 @@ using System.Xml.Linq;
 using EMailCP.Core.Data;
 using EMailCP.Core.Mail;
 using EMailCP.Core.Security;
+using EMailCP.Core.SignIn;
 using Microsoft.Extensions.Options;
 
 namespace EMailCP.Core.Dav;
@@ -23,7 +24,8 @@ public sealed record DavResource(string Name, string? ETag, string Content);
 /// The part of WebDAV, CalDAV and CardDAV (RFC 4918, 4791 and 6352) that is needed here. The only place where calendar passwords
 /// are decrypted, and they only go to the server the user entered.
 /// </summary>
-public sealed class DavClient(IHttpClientFactory clients, ISecretProtector protector, IOptions<DavOptions> options)
+public sealed class DavClient(
+    IHttpClientFactory clients, ISecretProtector protector, AccessTokens tokens, IOptions<DavOptions> options)
 {
     public const string HttpClientName = "dav";
     private const int MaxRedirects = 5;
@@ -270,7 +272,7 @@ public sealed class DavClient(IHttpClientFactory clients, ISecretProtector prote
                 }
 
                 using var request = new HttpRequestMessage(method, address);
-                request.Headers.Authorization = Authorization(account);
+                request.Headers.Authorization = await AuthorizationAsync(account, timeout.Token);
                 if (depth is { } d)
                 {
                     request.Headers.Add("Depth", d.ToString(CultureInfo.InvariantCulture));
@@ -310,6 +312,11 @@ public sealed class DavClient(IHttpClientFactory clients, ISecretProtector prote
                     continue;
                 }
 
+                if (response.StatusCode == HttpStatusCode.Unauthorized && account.LoginId is not null)
+                {
+                    throw new RuleException("The calendar server refused the sign-in. Sign in again at this account in the portal.");
+                }
+
                 // Not through the typed property, which refuses the unquoted versions some servers give.
                 var etag = response.Headers.TryGetValues("ETag", out var values) ? values.FirstOrDefault() : null;
                 return new Answer(response.StatusCode, address, etag, await ReadAsync(response, timeout.Token));
@@ -323,8 +330,11 @@ public sealed class DavClient(IHttpClientFactory clients, ISecretProtector prote
         throw new RuleException("The calendar server keeps referring to other addresses.");
     }
 
-    private AuthenticationHeaderValue Authorization(DavAccount account) => new("Basic", Convert.ToBase64String(
-        Encoding.UTF8.GetBytes($"{account.Username}:{protector.Unprotect(account.PasswordProtected)}")));
+    private async Task<AuthenticationHeaderValue> AuthorizationAsync(DavAccount account, CancellationToken ct) =>
+        account.LoginId is { } login
+            ? new("Bearer", await tokens.GetAsync(login, ct))
+            : new("Basic", Convert.ToBase64String(
+                Encoding.UTF8.GetBytes($"{account.Username}:{protector.Unprotect(account.PasswordProtected)}")));
 
     private async Task<string> ReadAsync(HttpResponseMessage response, CancellationToken ct)
     {

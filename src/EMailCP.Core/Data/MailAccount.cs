@@ -40,6 +40,10 @@ public sealed class MailAccount
     /// <summary>Encrypted with the data protection keys; never shown in the portal or over MCP.</summary>
     public string IncomingPasswordProtected { get; set; } = "";
 
+    /// <summary>Set when the user signed in at the provider. There is no password then, and the servers are fixed.</summary>
+    public Guid? LoginId { get; set; }
+    public ExternalLogin? Login { get; set; }
+
     /// <summary>IMAP folders to check, separated by commas. Ignored for POP3.</summary>
     public string Folders { get; set; } = "INBOX";
 

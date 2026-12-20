@@ -17,6 +17,10 @@ public sealed class DavAccount
     /// <summary>Encrypted with the data protection keys; never shown in the portal or over MCP.</summary>
     public string PasswordProtected { get; set; } = "";
 
+    /// <summary>Set when the user signed in at the provider. There is no password then, and the servers are fixed.</summary>
+    public Guid? LoginId { get; set; }
+    public ExternalLogin? Login { get; set; }
+
     /// <summary>IANA name, for example Europe/Amsterdam. Used when a time comes without a zone.</summary>
     public string TimeZone { get; set; } = "UTC";
 

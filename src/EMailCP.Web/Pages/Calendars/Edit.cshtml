@@ -1,5 +1,6 @@
 @page "{id:guid?}"
 @using EMailCP.Core.Dav
+@using EMailCP.Core.SignIn
 @model EditModel
 @{ ViewData["Title"] = Model.IsNew ? "Add calendar account" : "Edit calendar account"; }
 <h1>@ViewData["Title"]</h1>
@@ -15,33 +16,51 @@
             <input asp-for="Input.DisplayName" placeholder="Private">
             <span asp-validation-for="Input.DisplayName"></span>
         </div>
-        <div class="field">
-            <label asp-for="Input.ServerUrl"></label>
-            <input asp-for="Input.ServerUrl" type="url" placeholder="https://cloud.example.com">
-            <span class="muted">Your provider calls this the CalDAV address. The address of the server is usually enough.</span>
-            <span asp-validation-for="Input.ServerUrl"></span>
-        </div>
-        <div class="field">
-            <label asp-for="Input.ContactsUrl"></label>
-            <input asp-for="Input.ContactsUrl" type="url" placeholder="same server">
-            <span class="muted">Only needed when your provider has another address for contacts (CardDAV). It gets the same user name and password.</span>
-            <span asp-validation-for="Input.ContactsUrl"></span>
-        </div>
+        @if (Model.Input.SignedInWith is null)
+        {
+            <div class="field">
+                <label asp-for="Input.ServerUrl"></label>
+                <input asp-for="Input.ServerUrl" type="url" placeholder="https://cloud.example.com">
+                <span class="muted">Your provider calls this the CalDAV address. The address of the server is usually enough.</span>
+                <span asp-validation-for="Input.ServerUrl"></span>
+            </div>
+            <div class="field">
+                <label asp-for="Input.ContactsUrl"></label>
+                <input asp-for="Input.ContactsUrl" type="url" placeholder="same server">
+                <span class="muted">Only needed when your provider has another address for contacts (CardDAV). It gets the same user name and password.</span>
+                <span asp-validation-for="Input.ContactsUrl"></span>
+            </div>
+        }
+        else
+        {
+            <input type="hidden" asp-for="Input.SignedInWith">
+            <input type="hidden" asp-for="Input.ServerUrl">
+            <input type="hidden" asp-for="Input.ContactsUrl">
+            <input type="hidden" asp-for="Input.Username">
+            <p class="muted">You signed in with @ProviderSignInOptions.NameOf(Model.Input.SignedInWith), so the server settings are fixed.</p>
+        }
         <div class="grid">
-            <div class="field">
-                <label asp-for="Input.Username"></label>
-                <input asp-for="Input.Username" autocomplete="off">
-                <span asp-validation-for="Input.Username"></span>
-            </div>
-            <div class="field">
-                <label asp-for="Input.Password"></label>
-                <input asp-for="Input.Password" autocomplete="new-password" placeholder="@(Model.IsNew ? "" : "unchanged")">
-                <span class="muted">Use an app password if your provider has them.</span>
-                <span asp-validation-for="Input.Password"></span>
-            </div>
+            @if (Model.Input.SignedInWith is null)
+            {
+                <div class="field">
+                    <label asp-for="Input.Username"></label>
+                    <input asp-for="Input.Username" autocomplete="off">
+                    <span asp-validation-for="Input.Username"></span>
+                </div>
+                <div class="field">
+                    <label asp-for="Input.Password"></label>
+                    <input asp-for="Input.Password" autocomplete="new-password" placeholder="@(Model.IsNew ? "" : "unchanged")">
+                    <span class="muted">Use an app password if your provider has them.</span>
+                    <span asp-validation-for="Input.Password"></span>
+                </div>
+            }
+            else
+            {
+                <p class="muted">@Model.Input.Username</p>
+            }
             <div class="field">
                 <label asp-for="Input.TimeZone"></label>
-                <select asp-for="Input.TimeZone" asp-items="new SelectList(DavAccountInput.TimeZones)" data-detect="@(Model.IsNew ? "true" : null)"></select>
+                <select asp-for="Input.TimeZone" asp-items="new SelectList(DavAccountInput.TimeZones)" data-detect="@(Model.IsNew || Model.Input is { SignedInWith: not null, TimeZone: "UTC" } ? "true" : null)"></select>
                 <span asp-validation-for="Input.TimeZone"></span>
             </div>
         </div>

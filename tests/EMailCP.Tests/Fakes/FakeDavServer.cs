@@ -79,7 +79,8 @@ public sealed class FakeDavServer : IAsyncDisposable
             return;
         }
 
-        if (request.Headers.Authorization != expected)
+        if (request.Headers.Authorization != expected
+            && !request.Headers.Authorization.ToString().StartsWith("Bearer " + FakeServer.Token, StringComparison.Ordinal))
         {
             context.Response.StatusCode = 401;
             return;

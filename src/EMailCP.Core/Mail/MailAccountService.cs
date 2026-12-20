@@ -1,6 +1,7 @@
 using System.ComponentModel.DataAnnotations;
 using EMailCP.Core.Data;
 using EMailCP.Core.Security;
+using EMailCP.Core.SignIn;
 using Microsoft.EntityFrameworkCore;
 
 namespace EMailCP.Core.Mail;
@@ -14,7 +15,7 @@ public sealed class MailAccountService(AppDbContext db, ISecretProtector protect
     public const int MaxAccountsPerUser = 50;
 
     public async Task<IReadOnlyList<MailAccount>> ListAsync(Guid userId, CancellationToken ct) =>
-        await db.MailAccounts.AsNoTracking().Where(a => a.UserId == userId)
+        await db.MailAccounts.AsNoTracking().Include(a => a.Login).Where(a => a.UserId == userId)
             .OrderBy(a => a.DisplayName).ThenBy(a => a.Id).ToListAsync(ct);
 
     public async Task<IReadOnlyDictionary<Guid, int>> MessageCountsAsync(Guid userId, CancellationToken ct) =>
@@ -24,7 +25,7 @@ public sealed class MailAccountService(AppDbContext db, ISecretProtector protect
             .ToDictionaryAsync(g => g.Key, g => g.Count, ct);
 
     public Task<MailAccount?> FindAsync(Guid userId, Guid accountId, CancellationToken ct) =>
-        db.MailAccounts.AsNoTracking().FirstOrDefaultAsync(a => a.Id == accountId && a.UserId == userId, ct);
+        db.MailAccounts.AsNoTracking().Include(a => a.Login).FirstOrDefaultAsync(a => a.Id == accountId && a.UserId == userId, ct);
 
     /// <summary>Adds an account, or updates it when <paramref name="accountId"/> is given. No errors means it was saved.</summary>
     public async Task<IReadOnlyList<FieldError>> SaveAsync(
@@ -82,13 +83,62 @@ public sealed class MailAccountService(AppDbContext db, ISecretProtector protect
         }
     }
 
-    public async Task<bool> DeleteAsync(Guid userId, Guid accountId, CancellationToken ct) =>
-        await db.MailAccounts.Where(a => a.Id == accountId && a.UserId == userId).ExecuteDeleteAsync(ct) > 0;
+    public async Task<bool> DeleteAsync(Guid userId, Guid accountId, CancellationToken ct)
+    {
+        var deleted = await db.MailAccounts.Where(a => a.Id == accountId && a.UserId == userId).ExecuteDeleteAsync(ct) > 0;
+        await AccessTokens.RemoveUnusedAsync(db, ct);
+        return deleted;
+    }
+
+    /// <summary>Adds the account that belongs to a sign-in, with the servers of the provider. Does nothing when it is there.</summary>
+    /// <exception cref="RuleException">There are too many accounts.</exception>
+    internal async Task<Guid> AddSignedInAsync(ExternalLogin login, ProviderOptions provider, bool isPersonal, CancellationToken ct)
+    {
+        var now = time.GetUtcNow().UtcDateTime;
+        if (await db.MailAccounts.FirstOrDefaultAsync(a => a.LoginId == login.Id, ct) is { } existing)
+        {
+            (existing.NextCheckUtc, existing.ConsecutiveFailures, existing.LastError) = (now, 0, null);
+            await db.SaveChangesAsync(ct);
+            return existing.Id;
+        }
+
+        if (await db.MailAccounts.CountAsync(a => a.UserId == login.UserId, ct) >= MaxAccountsPerUser)
+        {
+            throw new MailRuleException($"You can add at most {MaxAccountsPerUser} accounts.");
+        }
+
+        var account = new MailAccount
+        {
+            Id = Guid.NewGuid(),
+            UserId = login.UserId,
+            LoginId = login.Id,
+            DisplayName = provider.Name,
+            EmailAddress = login.EmailAddress,
+            IncomingHost = provider.ImapHost,
+            IncomingPort = provider.ImapPort,
+            IncomingSecurity = provider.ImapSecurity,
+            IncomingUsername = login.EmailAddress,
+            SmtpHost = isPersonal && provider.PersonalSmtpHost.Length > 0 ? provider.PersonalSmtpHost : provider.SmtpHost,
+            SmtpPort = provider.SmtpPort,
+            SmtpSecurity = provider.SmtpSecurity,
+            NextCheckUtc = now,
+        };
+        db.MailAccounts.Add(account);
+        await db.SaveChangesAsync(ct);
+        return account.Id;
+    }
 
     private async Task<(MailAccount? Account, IReadOnlyList<FieldError> Errors)> PrepareAsync(
         Guid userId, Guid? accountId, MailAccountInput input, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(input);
+        var signedIn = await db.MailAccounts.FirstOrDefaultAsync(
+            a => a.Id == accountId && a.UserId == userId && a.LoginId != null, ct);
+        if (signedIn is not null)
+        {
+            KeepServers(signedIn, input);
+        }
+
         var errors = new List<FieldError>();
         var results = new List<ValidationResult>();
         if (!Validator.TryValidateObject(input, new ValidationContext(input), results, validateAllProperties: true))
@@ -121,7 +171,11 @@ public sealed class MailAccountService(AppDbContext db, ISecretProtector protect
         var host = input.IncomingHost.Trim();
         var smtpHost = Clean(input.SmtpHost);
         var smtpUser = Clean(input.SmtpUsername);
-        CheckPasswords(account, accountId is null, input, host, smtpHost, smtpUser, errors);
+        if (signedIn is null)
+        {
+            CheckPasswords(account, accountId is null, input, host, smtpHost, smtpUser, errors);
+        }
+
         if (errors.Count > 0)
         {
             return (null, errors);
@@ -211,6 +265,20 @@ public sealed class MailAccountService(AppDbContext db, ISecretProtector protect
         {
             errors.Add(new FieldError(nameof(input.SmtpPassword), "Enter the password for the outgoing server."));
         }
+    }
+
+    /// <summary>The tokens are only meant for the servers of the provider, so those cannot be changed.</summary>
+    private static void KeepServers(MailAccount account, MailAccountInput input)
+    {
+        input.Protocol = account.Protocol;
+        input.IncomingHost = account.IncomingHost;
+        input.IncomingPort = account.IncomingPort;
+        input.IncomingSecurity = account.IncomingSecurity;
+        input.IncomingUsername = account.IncomingUsername;
+        input.SmtpHost = account.SmtpHost;
+        input.SmtpPort = account.SmtpPort;
+        input.SmtpSecurity = account.SmtpSecurity;
+        (input.SmtpUsername, input.IncomingPassword, input.SmtpPassword) = (null, null, null);
     }
 
     private static string? Clean(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();

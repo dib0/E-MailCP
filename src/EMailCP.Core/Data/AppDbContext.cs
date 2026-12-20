@@ -11,6 +11,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
     public DbSet<MailAccount> MailAccounts => Set<MailAccount>();
     public DbSet<CachedMessage> Messages => Set<CachedMessage>();
     public DbSet<SentMailLog> SentMail => Set<SentMailLog>();
+    public DbSet<ExternalLogin> ExternalLogins => Set<ExternalLogin>();
     public DbSet<ChangeLog> Changes => Set<ChangeLog>();
     public DbSet<DavAccount> DavAccounts => Set<DavAccount>();
     public DbSet<DavCollection> DavCollections => Set<DavCollection>();
@@ -62,6 +63,14 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
             e.HasIndex(s => new { s.UserId, s.CreatedUtc });
             e.HasIndex(s => new { s.MailAccountId, s.CreatedUtc });
         });
+
+        builder.Entity<ExternalLogin>(e =>
+        {
+            e.HasOne(l => l.User).WithMany().HasForeignKey(l => l.UserId).OnDelete(DeleteBehavior.Cascade);
+            e.HasIndex(l => new { l.UserId, l.Provider, l.IsForCalendars, l.EmailAddress }).IsUnique();
+        });
+        builder.Entity<MailAccount>().HasOne(a => a.Login).WithMany().HasForeignKey(a => a.LoginId).OnDelete(DeleteBehavior.SetNull);
+        builder.Entity<DavAccount>().HasOne(a => a.Login).WithMany().HasForeignKey(a => a.LoginId).OnDelete(DeleteBehavior.SetNull);
 
         builder.Entity<ChangeLog>(e =>
         {

@@ -43,7 +43,7 @@ public sealed partial class FakeImapServer : FakeServer
     public Dictionary<string, string> SpecialUse { get; } = [];
     public ConcurrentQueue<(string Folder, string Flags, string Message)> Appended { get; } = new();
 
-    private string Capabilities => "IMAP4rev1 AUTH=PLAIN SASL-IR" + (SpecialUse.Count > 0 ? " SPECIAL-USE" : "");
+    private string Capabilities => "IMAP4rev1 AUTH=PLAIN AUTH=XOAUTH2 SASL-IR" + (SpecialUse.Count > 0 ? " SPECIAL-USE" : "");
 
     public uint UidValidity { get; set; } = 7;
     public List<FakeImapMail> Inbox => Folders["INBOX"];

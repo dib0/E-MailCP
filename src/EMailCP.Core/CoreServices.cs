@@ -5,6 +5,7 @@ using EMailCP.Core.Data;
 using EMailCP.Core.Dav;
 using EMailCP.Core.Mail;
 using EMailCP.Core.Security;
+using EMailCP.Core.SignIn;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
@@ -37,8 +38,14 @@ public static class CoreServices
         services.AddOptions<DavOptions>().Bind(configuration.GetSection(DavOptions.Section))
             .ValidateDataAnnotations().ValidateOnStart();
 
+        services.AddOptions<ProviderSignInOptions>().Bind(configuration.GetSection(ProviderSignInOptions.Section))
+            .Validate(o => o.Google.IsComplete && o.Microsoft.IsComplete, "Set both the ClientId and the ClientSecret of a provider, or neither.")
+            .ValidateOnStart();
+
         services.AddSingleton<ISecretProtector, SecretProtector>();
         services.AddSingleton<SyncLocks>();
+        services.AddSingleton<AccessTokens>();
+        services.AddScoped<SignInService>();
         services.AddScoped<MailConnector>();
         services.AddScoped<IMailReceiver, MailReceiver>();
         services.AddScoped<MailSyncService>();
@@ -55,6 +62,12 @@ public static class CoreServices
         services.AddScoped<TaskService>();
         services.AddScoped<ContactReader>();
         services.AddScoped<ChangeRecorder>();
+
+        services.AddHttpClient(AccessTokens.HttpClientName, c =>
+        {
+            c.Timeout = TimeSpan.FromSeconds(30);
+            c.MaxResponseContentBufferSize = 1024 * 1024;
+        }).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false });
 
         // DavClient follows redirects itself, because a password may not go to every address.
         services.AddHttpClient(DavClient.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler

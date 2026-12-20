@@ -44,6 +44,9 @@ public sealed class DavAccountInput : IValidatableObject
     [Display(Name = "Account is active")]
     public bool IsEnabled { get; set; } = true;
 
+    /// <summary>The provider where the user signed in. Only shown, never stored.</summary>
+    public string? SignedInWith { get; set; }
+
     /// <summary>What AI clients may do with each calendar. Only used when editing.</summary>
     public List<CollectionInput> Collections { get; set; } = [];
 
@@ -116,6 +119,7 @@ public sealed class DavAccountInput : IValidatableObject
             ContactsUrl = account.ContactsUrl,
             Username = account.Username,
             TimeZone = account.TimeZone,
+            SignedInWith = account.Login?.Provider,
             InvitationsEnabled = account.InvitationsEnabled,
             EmailAddress = account.EmailAddress,
             IsEnabled = account.IsEnabled,

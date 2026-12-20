@@ -2,6 +2,7 @@ using System.ComponentModel.DataAnnotations;
 using EMailCP.Core.Data;
 using EMailCP.Core.Mail;
 using EMailCP.Core.Security;
+using EMailCP.Core.SignIn;
 using Microsoft.EntityFrameworkCore;
 
 namespace EMailCP.Core.Dav;
@@ -13,14 +14,48 @@ public sealed class DavAccountService(AppDbContext db, ISecretProtector protecto
     private const string Gone = "This account no longer exists.";
 
     public async Task<IReadOnlyList<DavAccount>> ListAsync(Guid userId, CancellationToken ct) =>
-        await db.DavAccounts.AsNoTracking().Include(a => a.Collections).Where(a => a.UserId == userId)
+        await db.DavAccounts.AsNoTracking().Include(a => a.Collections).Include(a => a.Login).Where(a => a.UserId == userId)
             .OrderBy(a => a.DisplayName).ThenBy(a => a.Id).ToListAsync(ct);
 
     public Task<DavAccount?> FindAsync(Guid userId, Guid accountId, CancellationToken ct) =>
         Owned(userId, accountId).AsNoTracking().FirstOrDefaultAsync(ct);
 
-    public async Task<bool> DeleteAsync(Guid userId, Guid accountId, CancellationToken ct) =>
-        await db.DavAccounts.Where(a => a.Id == accountId && a.UserId == userId).ExecuteDeleteAsync(ct) > 0;
+    public async Task<bool> DeleteAsync(Guid userId, Guid accountId, CancellationToken ct)
+    {
+        var deleted = await db.DavAccounts.Where(a => a.Id == accountId && a.UserId == userId).ExecuteDeleteAsync(ct) > 0;
+        await AccessTokens.RemoveUnusedAsync(db, ct);
+        return deleted;
+    }
+
+    /// <summary>Adds the account that belongs to a sign-in. When it is there already, its list of calendars is updated.</summary>
+    /// <exception cref="RuleException">There are too many accounts, or the calendars cannot be read.</exception>
+    internal async Task<Guid> AddSignedInAsync(ExternalLogin login, ProviderOptions provider, CancellationToken ct)
+    {
+        var account = await db.DavAccounts.Include(a => a.Collections).FirstOrDefaultAsync(a => a.LoginId == login.Id, ct);
+        var isFirst = account is null;
+        if (account is null)
+        {
+            if (await db.DavAccounts.CountAsync(a => a.UserId == login.UserId, ct) >= MaxAccountsPerUser)
+            {
+                throw new RuleException($"You can add at most {MaxAccountsPerUser} calendar accounts.");
+            }
+
+            account = new DavAccount
+            {
+                Id = Guid.NewGuid(),
+                UserId = login.UserId,
+                LoginId = login.Id,
+                DisplayName = provider.Name,
+                ServerUrl = provider.CalendarUrl.Replace("{email}", Uri.EscapeDataString(login.EmailAddress), StringComparison.Ordinal),
+                ContactsUrl = provider.ContactsUrl.Length > 0 ? provider.ContactsUrl : null,
+                Username = login.EmailAddress,
+                EmailAddress = login.EmailAddress,
+            };
+            db.DavAccounts.Add(account);
+        }
+
+        return await ConnectAndSaveAsync(account, reconnect: true, isFirst, ct) is { } error ? throw new RuleException(error) : account.Id;
+    }
 
     /// <summary>
     /// Adds an account, or updates it when <paramref name="accountId"/> is given. New connection settings are tried
@@ -30,6 +65,13 @@ public sealed class DavAccountService(AppDbContext db, ISecretProtector protecto
         Guid userId, Guid? accountId, DavAccountInput input, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(input);
+        if (accountId is { } known && await Owned(userId, known).AsNoTracking().FirstOrDefaultAsync(a => a.LoginId != null, ct) is { } signedIn)
+        {
+            // The tokens are only meant for the servers of the provider, so those cannot be changed.
+            (input.ServerUrl, input.ContactsUrl, input.Username, input.Password) =
+                (signedIn.ServerUrl, signedIn.ContactsUrl, signedIn.Username, null);
+        }
+
         var results = new List<ValidationResult>();
         if (!Validator.TryValidateObject(input, new ValidationContext(input), results, validateAllProperties: true))
         {
@@ -112,7 +154,7 @@ public sealed class DavAccountService(AppDbContext db, ISecretProtector protecto
     }
 
     private IQueryable<DavAccount> Owned(Guid userId, Guid accountId) =>
-        db.DavAccounts.Include(a => a.Collections).Where(a => a.Id == accountId && a.UserId == userId);
+        db.DavAccounts.Include(a => a.Collections).Include(a => a.Login).Where(a => a.Id == accountId && a.UserId == userId);
 
     private async Task<string?> ConnectAndSaveAsync(DavAccount account, bool reconnect, bool isFirst, CancellationToken ct)
     {

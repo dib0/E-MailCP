@@ -39,6 +39,9 @@ public sealed class MailAccountInput : IValidatableObject
     [Display(Name = "Password")]
     public string? IncomingPassword { get; set; }
 
+    /// <summary>The provider where the user signed in. Only shown, never stored.</summary>
+    public string? SignedInWith { get; set; }
+
     [StringLength(1000)]
     [Display(Name = "Folders")]
     public string? Folders { get; set; } = "INBOX";
@@ -148,6 +151,7 @@ public sealed class MailAccountInput : IValidatableObject
             IncomingPort = account.IncomingPort,
             IncomingSecurity = account.IncomingSecurity,
             IncomingUsername = account.IncomingUsername,
+            SignedInWith = account.Login?.Provider,
             Folders = account.Folders,
             SmtpHost = account.SmtpHost,
             SmtpPort = account.SmtpPort,
