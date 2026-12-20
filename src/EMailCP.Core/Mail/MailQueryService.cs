@@ -20,6 +20,7 @@ public sealed record MailQuery
 public sealed class MailQueryService(AppDbContext db)
 {
     public const int MaxLimit = 100;
+    public const int MaxConversation = 25;
     private const int MaxTerms = 10;
 
     public async Task<IReadOnlyList<MailAccount>> AccountsAsync(Guid userId, CancellationToken ct) =>
@@ -85,6 +86,45 @@ public sealed class MailQueryService(AppDbContext db)
 
     public Task<CachedMessage?> FindAsync(Guid userId, Guid messageId, CancellationToken ct) =>
         Visible(userId).FirstOrDefaultAsync(m => m.Id == messageId, ct);
+
+    /// <summary>
+    /// The message and everything it is connected to by replies, oldest first. Only within its own account. Of a very
+    /// long conversation the latest messages are returned.
+    /// </summary>
+    /// <returns>Null when the message does not exist.</returns>
+    public async Task<(int Total, IReadOnlyList<CachedMessage> Items)?> ConversationAsync(
+        Guid userId, Guid messageId, CancellationToken ct)
+    {
+        if (await FindAsync(userId, messageId, ct) is not { } start)
+        {
+            return null;
+        }
+
+        var all = await db.Messages.AsNoTracking().Where(m => m.MailAccountId == start.MailAccountId)
+            .Select(m => new { m.Id, m.InternetMessageId, m.References }).ToListAsync(ct);
+        var links = all.ToDictionary(m => m.Id, m => Links(m.InternetMessageId, m.References));
+        var messages = links.SelectMany(m => m.Value.Select(link => (link, m.Key))).ToLookup(p => p.link, p => p.Key);
+
+        // Replies name the messages before them, also when those are no longer here. So follow the names, both ways.
+        var found = new HashSet<Guid> { start.Id };
+        var followed = new HashSet<string>();
+        var queue = new Queue<Guid>(found);
+        while (queue.TryDequeue(out var id))
+        {
+            foreach (var other in links.GetValueOrDefault(id, []).Where(followed.Add).SelectMany(link => messages[link]).Where(found.Add))
+            {
+                queue.Enqueue(other);
+            }
+        }
+
+        var items = await Visible(userId).Where(m => found.Contains(m.Id))
+            .OrderByDescending(m => m.ReceivedUtc).ThenBy(m => m.Id).Take(MaxConversation).ToListAsync(ct);
+        items.Reverse();
+        return (found.Count, items);
+    }
+
+    private static string[] Links(string? id, string? references) =>
+        $"{id} {references}".Split(' ', StringSplitOptions.RemoveEmptyEntries).Distinct().ToArray();
 
     private IQueryable<CachedMessage> Visible(Guid userId) =>
         db.Messages.AsNoTracking().Include(m => m.MailAccount)
