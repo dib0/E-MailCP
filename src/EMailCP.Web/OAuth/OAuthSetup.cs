@@ -11,12 +11,33 @@ using static OpenIddict.Server.OpenIddictServerEvents;
 
 namespace EMailCP.Web.OAuth;
 
+/// <summary>Something a client only gets when the user ticks its box on the permission page.</summary>
+/// <param name="Field">Name of the box in the form.</param>
+/// <param name="Includes">Another permission that is useless to leave out.</param>
+public sealed record OptionalScope(string Name, string Field, string Label, string Badge, string? Includes = null);
+
 /// <summary>The OAuth 2.1 authorization server (OpenIddict) and the protection of the MCP endpoint.</summary>
 public static class OAuthSetup
 {
     public const string ReadScope = "mail.read";
     public const string SendScope = "mail.send";
+    public const string DraftScope = "mail.draft";
+    public const string CalendarReadScope = "calendar.read";
+    public const string CalendarWriteScope = "calendar.write";
+    public const string ContactsScope = "contacts.read";
     public const string McpPolicy = "mcp";
+
+    public static IReadOnlyList<OptionalScope> Optional { get; } =
+    [
+        new(DraftScope, "allow_draft", "Also allow saving drafts, in accounts where I turned drafts on", "Save drafts"),
+        new(SendScope, "allow_send", "Also allow sending mail, from accounts where I turned sending on", "Send mail"),
+        new(CalendarReadScope, "allow_calendar", "Also allow reading the calendars that I share with AI clients", "Read calendars"),
+        new(CalendarWriteScope, "allow_calendar_write", "Also allow changing calendars, where I turned changing on",
+            "Change calendars", CalendarReadScope),
+        new(ContactsScope, "allow_contacts", "Also allow reading the address books that I share with AI clients", "Read contacts"),
+    ];
+
+    public static IReadOnlyList<string> AllScopes { get; } = [ReadScope, .. Optional.Select(o => o.Name)];
 
     public static IServiceCollection AddOAuthServer(this IServiceCollection services, AppOptions options)
     {
@@ -37,7 +58,11 @@ public static class OAuthSetup
                 // The "plain" method shows the secret in the browser address, which defeats the purpose of PKCE.
                 o.Configure(c => c.CodeChallengeMethods.Remove(CodeChallengeMethods.Plain));
                 o.SetAccessTokenLifetime(TimeSpan.FromHours(1)).SetRefreshTokenLifetime(TimeSpan.FromDays(30));
-                o.RegisterScopes(ReadScope, SendScope, Scopes.OfflineAccess);
+                o.RegisterScopes([.. AllScopes, Scopes.OfflineAccess]);
+
+                // The user decides at the permission page. Without this, clients that registered before a new kind of
+                // access existed could never ask for it.
+                o.IgnoreScopePermissions();
 
                 // Clients differ in how they write the resource (RFC 8707). All of these mean this one server, and
                 // the consent page always issues tokens for the canonical MCP address.
@@ -80,7 +105,7 @@ public static class OAuthSetup
 
                 // With the slash: clients compare this with the issuer, character by character (RFC 8414).
                 AuthorizationServers = { options.Origin + "/" },
-                ScopesSupported = [ReadScope, SendScope],
+                ScopesSupported = [.. AllScopes],
                 BearerMethodsSupported = ["header"],
             };
         });

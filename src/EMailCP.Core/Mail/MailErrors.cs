@@ -7,7 +7,10 @@ using MailKit.Security;
 namespace EMailCP.Core.Mail;
 
 /// <summary>A refused request. The message is written for the end user and contains no internals.</summary>
-public sealed class MailRuleException(string message) : Exception(message);
+public class RuleException(string message) : Exception(message);
+
+/// <inheritdoc/>
+public sealed class MailRuleException(string message) : RuleException(message);
 
 public static class MailErrors
 {
@@ -17,7 +20,7 @@ public static class MailErrors
         ArgumentNullException.ThrowIfNull(exception);
         return exception switch
         {
-            MailRuleException or SecretUnreadableException => exception.Message,
+            RuleException or SecretUnreadableException => exception.Message,
             AuthenticationException => "The mail server refused the user name or password.",
             SslHandshakeException => "No secure connection: the server certificate is not trusted or TLS is not supported on this port.",
             FolderNotFoundException f => $"Folder \"{f.FolderName}\" does not exist on the server.",

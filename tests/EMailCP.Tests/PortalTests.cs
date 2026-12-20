@@ -25,6 +25,8 @@ public sealed partial class PortalTests
     [Theory]
     [InlineData("/")]
     [InlineData("/Accounts/Edit")]
+    [InlineData("/Calendars")]
+    [InlineData("/Calendars/Edit")]
     [InlineData("/Apps")]
     [InlineData("/Activity")]
     [InlineData("/Security")]
@@ -319,7 +321,7 @@ public sealed partial class PortalTests
         using var portal = new PortalFixture();
         Assert.DoesNotContain("style=", await portal.NewBrowser().TextAsync("/Login"), StringComparison.Ordinal);
         var browser = await portal.SignedInAsync();
-        foreach (var page in new[] { "/", "/Accounts/Edit", "/Apps", "/Activity", "/Security" })
+        foreach (var page in new[] { "/", "/Accounts/Edit", "/Calendars", "/Calendars/Edit", "/Apps", "/Activity", "/Security" })
         {
             Assert.DoesNotContain("style=", await browser.TextAsync(page), StringComparison.Ordinal);
         }
@@ -346,7 +348,7 @@ public sealed partial class PortalTests
 
         await using var client = await portal.ConnectAsync(browser, allowSend: true, name: new string('n', 200));
         var apps = await browser.TextAsync("/Apps");
-        Assert.Contains("Read and send", apps, StringComparison.Ordinal);
+        Assert.Contains("Send mail", apps, StringComparison.Ordinal);
         Assert.DoesNotContain(new string('n', 81), apps, StringComparison.Ordinal);
 
         var result = await client.CallToolAsync("send_message", new Dictionary<string, object?>

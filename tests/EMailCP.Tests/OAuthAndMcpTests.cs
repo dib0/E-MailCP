@@ -49,7 +49,7 @@ public sealed class McpTests
 
         // Sending is on for the account, but the user did not give this client permission.
         var tools = await client.ListToolsAsync();
-        Assert.Equal(["get_attachment", "get_message", "list_accounts", "search_messages"], tools.Select(t => t.Name).Order());
+        Assert.Equal(["get_attachment", "get_conversation", "get_message", "list_accounts", "search_messages"], tools.Select(t => t.Name).Order());
         Assert.All(tools, t => Assert.True(t.ProtocolTool.Annotations!.ReadOnlyHint));
         Assert.Contains("permission", await ErrorAsync(client, "send_message",
             new() { ["accountId"] = accountId.ToString(), ["to"] = new[] { "a@x.org" }, ["body"] = "x" }), StringComparison.Ordinal);

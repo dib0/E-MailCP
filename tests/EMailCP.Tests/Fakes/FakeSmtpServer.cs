@@ -18,7 +18,7 @@ public sealed class FakeSmtpServer : FakeServer
             switch (verb)
             {
                 case "EHLO":
-                    await writer.WriteLineAsync("250-fake\r\n250-AUTH PLAIN\r\n250 8BITMIME");
+                    await writer.WriteLineAsync("250-fake\r\n250-AUTH PLAIN XOAUTH2\r\n250 8BITMIME");
                     break;
                 case "AUTH":
                     await writer.WriteLineAsync(IsValidPlainLogin(line.Split(' ')[2]) ? "235 ok" : "535 refused");

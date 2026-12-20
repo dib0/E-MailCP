@@ -21,6 +21,9 @@ public abstract class FakeServer : IDisposable
     public const string User = "user@example.com";
     public const string Password = "mail-password";
 
+    /// <summary>Access tokens that start with this are valid.</summary>
+    public const string Token = "good-token";
+
     public int Port => ((IPEndPoint)_listener.LocalEndpoint).Port;
     public ConcurrentQueue<string> Commands { get; } = new();
 
@@ -57,7 +60,13 @@ public abstract class FakeServer : IDisposable
 
     protected static bool IsValidPlainLogin(string base64)
     {
-        var parts = Encoding.UTF8.GetString(Convert.FromBase64String(base64)).Split('\0');
+        var text = Encoding.UTF8.GetString(Convert.FromBase64String(base64));
+        if (text.StartsWith("user=", StringComparison.Ordinal))
+        {
+            return text.StartsWith($"user={User}\u0001auth=Bearer {Token}", StringComparison.Ordinal);
+        }
+
+        var parts = text.Split('\0');
         return parts[^2] == User && parts[^1] == Password;
     }
 

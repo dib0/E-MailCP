@@ -163,10 +163,198 @@ namespace EMailCP.Core.Data.Migrations
                     b.ToTable("Messages");
                 });
 
+            modelBuilder.Entity("EMailCP.Core.Data.ChangeLog", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<Guid>("AccountId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Action")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ClientName")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("CreatedUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Error")
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("Succeeded")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Target")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AccountId", "CreatedUtc");
+
+                    b.HasIndex("UserId", "CreatedUtc");
+
+                    b.ToTable("Changes");
+                });
+
+            modelBuilder.Entity("EMailCP.Core.Data.DavAccount", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ContactsUrl")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("DisplayName")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("EmailAddress")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("InvitationsEnabled")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("IsEnabled")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<Guid?>("LoginId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("PasswordProtected")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ServerUrl")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("TimeZone")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Username")
+                        .IsRequired()
+                        .HasMaxLength(254)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("LoginId");
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("DavAccounts");
+                });
+
+            modelBuilder.Entity("EMailCP.Core.Data.DavCollection", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("DavAccountId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("HasContacts")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("HasEvents")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("HasTasks")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("ReadEnabled")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Url")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("WriteEnabled")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("DavAccountId", "Url")
+                        .IsUnique();
+
+                    b.ToTable("DavCollections");
+                });
+
+            modelBuilder.Entity("EMailCP.Core.Data.ExternalLogin", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("AccessExpiresUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("AccessTokenProtected")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("EmailAddress")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("IsForCalendars")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Provider")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("RefreshTokenProtected")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId", "Provider", "IsForCalendars", "EmailAddress")
+                        .IsUnique();
+
+                    b.ToTable("ExternalLogins");
+                });
+
             modelBuilder.Entity("EMailCP.Core.Data.MailAccount", b =>
                 {
                     b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("AllowedRecipients")
+                        .IsRequired()
+                        .HasMaxLength(4000)
                         .HasColumnType("TEXT");
 
                     b.Property<int>("CheckIntervalMinutes")
@@ -178,6 +366,13 @@ namespace EMailCP.Core.Data.Migrations
                     b.Property<string>("DisplayName")
                         .IsRequired()
                         .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("DraftsEnabled")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("DraftsFolder")
+                        .HasMaxLength(200)
                         .HasColumnType("TEXT");
 
                     b.Property<string>("EmailAddress")
@@ -223,6 +418,9 @@ namespace EMailCP.Core.Data.Migrations
                     b.Property<DateTime?>("LastSuccessUtc")
                         .HasColumnType("TEXT");
 
+                    b.Property<Guid?>("LoginId")
+                        .HasColumnType("TEXT");
+
                     b.Property<DateTime>("NextCheckUtc")
                         .HasColumnType("TEXT");
 
@@ -232,8 +430,15 @@ namespace EMailCP.Core.Data.Migrations
                     b.Property<int>("RetentionDays")
                         .HasColumnType("INTEGER");
 
+                    b.Property<bool>("SaveSentCopy")
+                        .HasColumnType("INTEGER");
+
                     b.Property<bool>("SendEnabled")
                         .HasColumnType("INTEGER");
+
+                    b.Property<string>("SentFolder")
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
 
                     b.Property<string>("SmtpHost")
                         .HasMaxLength(253)
@@ -256,6 +461,8 @@ namespace EMailCP.Core.Data.Migrations
                         .HasColumnType("TEXT");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("LoginId");
 
                     b.HasIndex("UserId");
 
@@ -595,13 +802,71 @@ namespace EMailCP.Core.Data.Migrations
                     b.Navigation("MailAccount");
                 });
 
-            modelBuilder.Entity("EMailCP.Core.Data.MailAccount", b =>
+            modelBuilder.Entity("EMailCP.Core.Data.ChangeLog", b =>
                 {
                     b.HasOne("EMailCP.Core.Data.AppUser", "User")
                         .WithMany()
                         .HasForeignKey("UserId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+
+                    b.Navigation("User");
+                });
+
+            modelBuilder.Entity("EMailCP.Core.Data.DavAccount", b =>
+                {
+                    b.HasOne("EMailCP.Core.Data.ExternalLogin", "Login")
+                        .WithMany()
+                        .HasForeignKey("LoginId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.HasOne("EMailCP.Core.Data.AppUser", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Login");
+
+                    b.Navigation("User");
+                });
+
+            modelBuilder.Entity("EMailCP.Core.Data.DavCollection", b =>
+                {
+                    b.HasOne("EMailCP.Core.Data.DavAccount", "Account")
+                        .WithMany("Collections")
+                        .HasForeignKey("DavAccountId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Account");
+                });
+
+            modelBuilder.Entity("EMailCP.Core.Data.ExternalLogin", b =>
+                {
+                    b.HasOne("EMailCP.Core.Data.AppUser", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("User");
+                });
+
+            modelBuilder.Entity("EMailCP.Core.Data.MailAccount", b =>
+                {
+                    b.HasOne("EMailCP.Core.Data.ExternalLogin", "Login")
+                        .WithMany()
+                        .HasForeignKey("LoginId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.HasOne("EMailCP.Core.Data.AppUser", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Login");
 
                     b.Navigation("User");
                 });
@@ -666,6 +931,11 @@ namespace EMailCP.Core.Data.Migrations
                     b.Navigation("Application");
 
                     b.Navigation("Authorization");
+                });
+
+            modelBuilder.Entity("EMailCP.Core.Data.DavAccount", b =>
+                {
+                    b.Navigation("Collections");
                 });
 
             modelBuilder.Entity("EMailCP.Core.Data.MailAccount", b =>

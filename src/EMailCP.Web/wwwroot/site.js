@@ -28,6 +28,15 @@ if (protocolBox) {
     protocolBox.addEventListener("change", updateIncoming);
 }
 
+// A new calendar account starts with the time zone of this computer.
+const zoneBox = document.querySelector("select[data-detect]");
+if (zoneBox && zoneBox.value === "UTC") {
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    if ([...zoneBox.options].some(o => o.value === zone)) {
+        zoneBox.value = zone;
+    }
+}
+
 for (const form of document.querySelectorAll("form[data-confirm]")) {
     form.addEventListener("submit", event => {
         if (!window.confirm(form.dataset.confirm)) {

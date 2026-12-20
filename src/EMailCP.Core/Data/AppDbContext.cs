@@ -11,6 +11,10 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
     public DbSet<MailAccount> MailAccounts => Set<MailAccount>();
     public DbSet<CachedMessage> Messages => Set<CachedMessage>();
     public DbSet<SentMailLog> SentMail => Set<SentMailLog>();
+    public DbSet<ExternalLogin> ExternalLogins => Set<ExternalLogin>();
+    public DbSet<ChangeLog> Changes => Set<ChangeLog>();
+    public DbSet<DavAccount> DavAccounts => Set<DavAccount>();
+    public DbSet<DavCollection> DavCollections => Set<DavCollection>();
 
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
     {
@@ -39,6 +43,9 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
             e.Property(a => a.IncomingUsername).HasMaxLength(254);
             e.Property(a => a.SmtpUsername).HasMaxLength(254);
             e.Property(a => a.Folders).HasMaxLength(1000);
+            e.Property(a => a.DraftsFolder).HasMaxLength(200);
+            e.Property(a => a.SentFolder).HasMaxLength(200);
+            e.Property(a => a.AllowedRecipients).HasMaxLength(4000);
             e.Property(a => a.LastError).HasMaxLength(500);
         });
 
@@ -55,6 +62,38 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
             e.HasOne(s => s.User).WithMany().HasForeignKey(s => s.UserId).OnDelete(DeleteBehavior.Cascade);
             e.HasIndex(s => new { s.UserId, s.CreatedUtc });
             e.HasIndex(s => new { s.MailAccountId, s.CreatedUtc });
+        });
+
+        builder.Entity<ExternalLogin>(e =>
+        {
+            e.HasOne(l => l.User).WithMany().HasForeignKey(l => l.UserId).OnDelete(DeleteBehavior.Cascade);
+            e.HasIndex(l => new { l.UserId, l.Provider, l.IsForCalendars, l.EmailAddress }).IsUnique();
+        });
+        builder.Entity<MailAccount>().HasOne(a => a.Login).WithMany().HasForeignKey(a => a.LoginId).OnDelete(DeleteBehavior.SetNull);
+        builder.Entity<DavAccount>().HasOne(a => a.Login).WithMany().HasForeignKey(a => a.LoginId).OnDelete(DeleteBehavior.SetNull);
+
+        builder.Entity<ChangeLog>(e =>
+        {
+            e.HasOne(c => c.User).WithMany().HasForeignKey(c => c.UserId).OnDelete(DeleteBehavior.Cascade);
+            e.HasIndex(c => new { c.UserId, c.CreatedUtc });
+            e.HasIndex(c => new { c.AccountId, c.CreatedUtc });
+        });
+
+        builder.Entity<DavAccount>(e =>
+        {
+            e.HasOne(a => a.User).WithMany().HasForeignKey(a => a.UserId).OnDelete(DeleteBehavior.Cascade);
+            e.HasIndex(a => a.UserId);
+            e.Property(a => a.DisplayName).HasMaxLength(100);
+            e.Property(a => a.ServerUrl).HasMaxLength(1000);
+            e.Property(a => a.Username).HasMaxLength(254);
+            e.Property(a => a.TimeZone).HasMaxLength(100);
+        });
+
+        builder.Entity<DavCollection>(e =>
+        {
+            e.HasOne(c => c.Account).WithMany(a => a.Collections)
+                .HasForeignKey(c => c.DavAccountId).OnDelete(DeleteBehavior.Cascade);
+            e.HasIndex(c => new { c.DavAccountId, c.Url }).IsUnique();
         });
     }
 

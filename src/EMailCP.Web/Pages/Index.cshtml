@@ -1,8 +1,14 @@
 @page
+@using EMailCP.Core.SignIn
+@inject Microsoft.Extensions.Options.IOptions<ProviderSignInOptions> Providers
 @model IndexModel
 @{ ViewData["Title"] = "Accounts"; }
 <div class="row title">
     <h1 class="grow">Mail accounts</h1>
+    @foreach (var (key, provider) in Providers.Value.Configured(forCalendars: false))
+    {
+        <a class="button secondary" asp-page="/SignIn/Start" asp-route-provider="@key" asp-route-calendars="false">Sign in with @provider.Name</a>
+    }
     <a class="button" asp-page="/Accounts/Edit">Add account</a>
 </div>
 @if (Model.Accounts.Count == 0)
@@ -24,6 +30,10 @@
             {
                 <span class="badge off">Paused</span>
             }
+            @if (account.DraftsEnabled)
+            {
+                <span class="badge">AI can save drafts</span>
+            }
             <span class="badge @(account.SendEnabled ? "off" : "")">@(account.SendEnabled ? "AI can read and send" : "AI can only read")</span>
         </div>
         <p>
@@ -38,6 +48,10 @@
         <div class="row">
             <form method="post" asp-page-handler="Check" asp-route-id="@account.Id"><button class="secondary">Check now</button></form>
             <a class="button secondary" asp-page="/Accounts/Edit" asp-route-id="@account.Id">Edit</a>
+            @if (account.Login is not null)
+            {
+                <a class="button secondary" asp-page="/SignIn/Start" asp-route-provider="@account.Login.Provider" asp-route-calendars="false">Sign in again</a>
+            }
             <form method="post" asp-page-handler="Delete" asp-route-id="@account.Id"
                   data-confirm="Remove @account.DisplayName and its cached mail? Nothing changes on the mail server.">
                 <button class="danger">Remove</button>

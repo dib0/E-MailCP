@@ -1,5 +1,6 @@
 using EMailCP.Core.Data;
 using EMailCP.Core.Security;
+using EMailCP.Core.SignIn;
 using MailKit;
 using MailKit.Net.Imap;
 using MailKit.Net.Pop3;
@@ -9,7 +10,7 @@ using MailKit.Security;
 namespace EMailCP.Core.Mail;
 
 /// <summary>Opens authenticated connections. The only place where mailbox passwords are decrypted.</summary>
-public sealed class MailConnector(ISecretProtector protector)
+public sealed class MailConnector(ISecretProtector protector, AccessTokens tokens)
 {
     private const int NetworkTimeoutMs = 30_000;
 
@@ -29,7 +30,7 @@ public sealed class MailConnector(ISecretProtector protector)
 
         // Without separate SMTP credentials, most providers use the same login for both directions.
         var useIncoming = string.IsNullOrWhiteSpace(account.SmtpUsername);
-        return OpenAsync(new SmtpClient(), account.SmtpHost, account.SmtpPort, account.SmtpSecurity,
+        return OpenAsync(new SmtpClient(), account.SmtpHost, account.SmtpPort, account.SmtpSecurity, account.LoginId,
             useIncoming ? account.IncomingUsername : account.SmtpUsername!,
             useIncoming ? account.IncomingPasswordProtected : account.SmtpPasswordProtected ?? "", ct);
     }
@@ -56,18 +57,18 @@ public sealed class MailConnector(ISecretProtector protector)
         where T : MailService
     {
         ArgumentNullException.ThrowIfNull(account);
-        return OpenAsync(client, account.IncomingHost, account.IncomingPort, account.IncomingSecurity,
+        return OpenAsync(client, account.IncomingHost, account.IncomingPort, account.IncomingSecurity, account.LoginId,
             account.IncomingUsername, account.IncomingPasswordProtected, ct);
     }
 
-    private async Task<T> OpenAsync<T>(T client, string host, int port, ConnectionSecurity security,
+    private async Task<T> OpenAsync<T>(T client, string host, int port, ConnectionSecurity security, Guid? loginId,
         string username, string passwordProtected, CancellationToken ct)
         where T : MailService
     {
         try
         {
             client.Timeout = NetworkTimeoutMs;
-            var password = protector.Unprotect(passwordProtected);
+            var secret = loginId is { } id ? await tokens.GetAsync(id, ct) : protector.Unprotect(passwordProtected);
 
             // Never "Auto" or "StartTlsWhenAvailable": those silently fall back to plain text.
             var options = security switch
@@ -78,8 +79,21 @@ public sealed class MailConnector(ISecretProtector protector)
                 _ => throw new ArgumentOutOfRangeException(nameof(security)),
             };
             await client.ConnectAsync(host, port, options, ct);
-            await client.AuthenticateAsync(username, password, ct);
+            if (loginId is null)
+            {
+                await client.AuthenticateAsync(username, secret, ct);
+            }
+            else
+            {
+                await client.AuthenticateAsync(new SaslMechanismOAuth2(username, secret), ct);
+            }
+
             return client;
+        }
+        catch (AuthenticationException) when (loginId is not null)
+        {
+            client.Dispose();
+            throw new MailRuleException("The mail server refused the sign-in. Check that IMAP is turned on for this mailbox, or sign in again.");
         }
         catch
         {

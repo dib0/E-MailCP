@@ -1,7 +1,8 @@
 @page
 @model ActivityModel
-@{ ViewData["Title"] = "Sent mail"; }
-<h1>Mail sent by AI clients</h1>
+@{ ViewData["Title"] = "Activity"; }
+<h1>Activity of AI clients</h1>
+<h2>Sent mail</h2>
 <div class="card scroll">
     @if (Model.Items.Count == 0)
     {
@@ -33,4 +34,30 @@
         </table>
     }
 </div>
-<p class="muted">The latest 100 attempts. The text of the messages is not stored here.</p>
+<h2>Changes</h2>
+<div class="card scroll">
+    @if (Model.Changes.Count == 0)
+    {
+        <p>No AI client has tried to change anything.</p>
+    }
+    else
+    {
+        <table>
+            <thead><tr><th>Time (UTC)</th><th>Client</th><th>Change</th><th>Where</th><th>Title</th><th>Result</th></tr></thead>
+            <tbody>
+                @foreach (var item in Model.Changes)
+                {
+                    <tr>
+                        <td class="time">@item.CreatedUtc.ToString("yyyy-MM-dd HH:mm")</td>
+                        <td>@item.ClientName</td>
+                        <td>@item.Action</td>
+                        <td>@item.Target</td>
+                        <td>@item.Title</td>
+                        <td class="@(item.Succeeded ? "" : "error")">@(item.Succeeded ? "Done." : "Failed.") @item.Error</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    }
+</div>
+<p class="muted">The latest 100 of both. The text of messages and events is not stored here.</p>

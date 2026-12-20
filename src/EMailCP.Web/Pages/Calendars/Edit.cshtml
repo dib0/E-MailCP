@@ -1,0 +1,116 @@
+@page "{id:guid?}"
+@using EMailCP.Core.Dav
+@using EMailCP.Core.SignIn
+@model EditModel
+@{ ViewData["Title"] = Model.IsNew ? "Add calendar account" : "Edit calendar account"; }
+<h1>@ViewData["Title"]</h1>
+<form method="post" autocomplete="off">
+    @if (ViewData.ModelState[""]?.Errors.Count > 0)
+    {
+        <div asp-validation-summary="ModelOnly"></div>
+    }
+    <fieldset class="card">
+        <h2>Server</h2>
+        <div class="field">
+            <label asp-for="Input.DisplayName"></label>
+            <input asp-for="Input.DisplayName" placeholder="Private">
+            <span asp-validation-for="Input.DisplayName"></span>
+        </div>
+        @if (Model.Input.SignedInWith is null)
+        {
+            <div class="field">
+                <label asp-for="Input.ServerUrl"></label>
+                <input asp-for="Input.ServerUrl" type="url" placeholder="https://cloud.example.com">
+                <span class="muted">Your provider calls this the CalDAV address. The address of the server is usually enough.</span>
+                <span asp-validation-for="Input.ServerUrl"></span>
+            </div>
+            <div class="field">
+                <label asp-for="Input.ContactsUrl"></label>
+                <input asp-for="Input.ContactsUrl" type="url" placeholder="same server">
+                <span class="muted">Only needed when your provider has another address for contacts (CardDAV). It gets the same user name and password.</span>
+                <span asp-validation-for="Input.ContactsUrl"></span>
+            </div>
+        }
+        else
+        {
+            <input type="hidden" asp-for="Input.SignedInWith">
+            <input type="hidden" asp-for="Input.ServerUrl">
+            <input type="hidden" asp-for="Input.ContactsUrl">
+            <input type="hidden" asp-for="Input.Username">
+            <p class="muted">You signed in with @ProviderSignInOptions.NameOf(Model.Input.SignedInWith), so the server settings are fixed.</p>
+        }
+        <div class="grid">
+            @if (Model.Input.SignedInWith is null)
+            {
+                <div class="field">
+                    <label asp-for="Input.Username"></label>
+                    <input asp-for="Input.Username" autocomplete="off">
+                    <span asp-validation-for="Input.Username"></span>
+                </div>
+                <div class="field">
+                    <label asp-for="Input.Password"></label>
+                    <input asp-for="Input.Password" autocomplete="new-password" placeholder="@(Model.IsNew ? "" : "unchanged")">
+                    <span class="muted">Use an app password if your provider has them.</span>
+                    <span asp-validation-for="Input.Password"></span>
+                </div>
+            }
+            else
+            {
+                <p class="muted">@Model.Input.Username</p>
+            }
+            <div class="field">
+                <label asp-for="Input.TimeZone"></label>
+                <select asp-for="Input.TimeZone" asp-items="new SelectList(DavAccountInput.TimeZones)" data-detect="@(Model.IsNew || Model.Input is { SignedInWith: not null, TimeZone: "UTC" } ? "true" : null)"></select>
+                <span asp-validation-for="Input.TimeZone"></span>
+            </div>
+        </div>
+        <div class="check"><input asp-for="Input.IsEnabled"><label asp-for="Input.IsEnabled"></label></div>
+    </fieldset>
+    @if (Model.Input.Collections.Count > 0)
+    {
+        <fieldset class="card">
+            <h2>What may AI clients do?</h2>
+            <div class="scroll">
+                <table>
+                    <thead><tr><th>Calendar or address book</th><th>Read</th><th>Change</th></tr></thead>
+                    <tbody>
+                        @for (var i = 0; i < Model.Input.Collections.Count; i++)
+                        {
+                            var name = Model.Input.Collections[i].Name;
+                            <tr>
+                                <td>
+                                    @name @(Model.Input.Collections[i].IsContacts ? "(contacts)" : "")
+                                    <input type="hidden" asp-for="Input.Collections[i].Id">
+                                    <input type="hidden" asp-for="Input.Collections[i].Name">
+                                    <input type="hidden" asp-for="Input.Collections[i].IsContacts">
+                                </td>
+                                <td><input asp-for="Input.Collections[i].ReadEnabled" aria-label="Read @name"></td>
+                                <td>
+                                    @if (!Model.Input.Collections[i].IsContacts)
+                                    {
+                                        <input asp-for="Input.Collections[i].WriteEnabled" aria-label="Change @name">
+                                    }
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+            <p class="warning">Changing includes deleting. Anyone who can invite you can put text in your calendar that tries to mislead an AI client. Turn this on only for calendars where you need it.</p>
+        </fieldset>
+    }
+    <fieldset class="card">
+        <h2>Invitations (optional)</h2>
+        <div class="field">
+            <label asp-for="Input.EmailAddress"></label>
+            <input asp-for="Input.EmailAddress" type="email" placeholder="you@example.com">
+            <span asp-validation-for="Input.EmailAddress"></span>
+        </div>
+        <div class="check"><input asp-for="Input.InvitationsEnabled"><label asp-for="Input.InvitationsEnabled"></label></div>
+        <p class="warning">Most calendar servers send mail to the participants. So an AI client also needs your permission to send mail, and changing must be on for the calendar.</p>
+    </fieldset>
+    <div class="row">
+        <button>Save</button>
+        <a asp-page="/Calendars/Index">Cancel</a>
+    </div>
+</form>

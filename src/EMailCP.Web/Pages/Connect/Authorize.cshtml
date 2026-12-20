@@ -12,11 +12,11 @@
         {
             <input type="hidden" name="@name" value="@value">
         }
-        @if (Model.WantsToSend)
+        @foreach (var scope in Model.Offered)
         {
             <div class="check">
-                <input type="checkbox" id="allow_send" name="allow_send" value="true">
-                <label for="allow_send">Also allow sending mail, from accounts where I turned sending on</label>
+                <input type="checkbox" id="@scope.Field" name="@scope.Field" value="true">
+                <label for="@scope.Field">@scope.Label</label>
             </div>
         }
         <p class="warning">Only continue if you started this yourself just now.</p>

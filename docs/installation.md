@@ -102,6 +102,38 @@ The server does not start with an `http://` address other than localhost, becaus
 
 Open the address in your browser, sign in, and turn on two-factor authentication under **Security**. The user guide explains how to add mail accounts and connect an AI assistant.
 
+## Sign-in with Google or Microsoft
+
+This is optional. Users can then add an account by signing in at the provider, without a password in E-MailCP. Outlook.com and Microsoft 365 only work this way. For Gmail an app password also works, which is less work for one or two users.
+
+You register your server once with the provider. Both ask for a redirect address: use `https://YOUR-ADDRESS/SignIn/Callback`.
+
+**Google** (<https://console.cloud.google.com>)
+
+1. Create a project, and fill in the consent screen.
+2. For calendars and contacts: enable the **CalDAV API** and the **CardDAV API** in the API library.
+3. Create an OAuth client ID of the type **Web application**, with the redirect address.
+
+As long as the project has the status "Testing", only the test users you add can sign in, and Google withdraws their access after 7 days. They then have to sign in again. Publish the project to prevent that. Google shows a warning for projects it did not review.
+
+**Microsoft** (<https://entra.microsoft.com>)
+
+1. Under **App registrations**, register an application for the kinds of accounts you need, with the redirect address for the platform **Web**.
+2. Create a client secret, and write down when it expires.
+
+Outlook.com users have to turn on IMAP in the settings of their mailbox. In an organization an administrator may have to approve the application, and to allow IMAP and SMTP for the mailbox.
+
+Put the id and the secret in the compose file, and start the container again:
+
+```yaml
+      SignIn__Google__ClientId: "..."
+      SignIn__Google__ClientSecret: "..."
+      SignIn__Microsoft__ClientId: "..."
+      SignIn__Microsoft__ClientSecret: "..."
+```
+
+For an application for one organization, also set `SignIn__Microsoft__Tenant` to the id of that organization. The secrets are sensitive, so do not share the file.
+
 ## Managing users
 
 Put `docker exec -it emailcp` in front of these commands:
@@ -114,9 +146,9 @@ Put `docker exec -it emailcp` in front of these commands:
 | `emailcp user disable-2fa NAME` | Turn off two-factor authentication, for a lost phone |
 | `emailcp user disable NAME` | Block the user and all connected AI clients |
 | `emailcp user enable NAME` | Undo this |
-| `emailcp user delete NAME` | Delete the user with all accounts and cached mail, without asking again |
+| `emailcp user delete NAME` | Delete the user with all accounts, tokens and cached mail, without asking again |
 
-Only give accounts to people you trust: a user can let the server connect to any mail server address, also inside your network.
+Only give accounts to people you trust: a user can let the server connect to any mail or calendar server address, also inside your network.
 
 ## Updating
 
@@ -129,7 +161,7 @@ The database is updated when the container starts. Make a backup first: you cann
 
 ## Backup and restore
 
-Everything is in the volume `emailcp-data`: the database and the encryption keys. You need both, because without the keys the mail passwords cannot be read.
+Everything is in the volume `emailcp-data`: the database and the encryption keys. You need both, because without the keys the stored passwords and tokens cannot be read.
 
 ```sh
 docker compose stop
@@ -137,7 +169,7 @@ docker run --rm --volumes-from emailcp -v "$PWD":/backup alpine tar czf /backup/
 docker compose start
 ```
 
-Treat this file like a password: it holds your recent mail and everything needed to sign in to your mailboxes.
+Treat this file like a password: it holds your recent mail and everything needed to sign in to your mailboxes and calendars.
 
 To restore on a new machine, do steps 1 and 2, and then:
 
@@ -156,5 +188,8 @@ docker compose start
 | Permission errors for `/data` in the log | You mounted a folder instead of a volume. Give it to the user of the container: `sudo chown -R 1654:1654 FOLDER` |
 | The AI client cannot connect | Check that `App__PublicUrl` is exactly the public address, and that `https://YOUR-ADDRESS/.well-known/oauth-protected-resource/mcp` opens in a browser |
 | "Too many attempts" for everybody | Set `App__TrustedProxies` |
+| Google or Microsoft shows an error about the redirect address | Register exactly `App__PublicUrl` followed by `/SignIn/Callback` |
+| "Google refused the sign-in" or "Microsoft refused the sign-in" | The log shows the code the provider gave, for example `invalid_client` for a wrong or expired secret |
+| "The calendar server does not allow this" after signing in with Google | Enable the CalDAV API and the CardDAV API in your Google project |
 
 All settings are listed in the [technical documentation](technical.md#configuration).

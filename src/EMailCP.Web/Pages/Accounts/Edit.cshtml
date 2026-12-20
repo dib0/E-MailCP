@@ -1,4 +1,5 @@
 @page "{id:guid?}"
+@using EMailCP.Core.SignIn
 @model EditModel
 @{
     ViewData["Title"] = Model.IsNew ? "Add account" : "Edit account";
@@ -39,39 +40,52 @@
     <fieldset class="card">
         <h2>Incoming mail</h2>
         <div class="grid">
-            <div class="field">
-                <label asp-for="Input.Protocol"></label>
-                <select asp-for="Input.Protocol">
-                    <option value="Imap">IMAP</option>
-                    <option value="Pop3">POP3</option>
-                </select>
-                <span asp-validation-for="Input.Protocol"></span>
-            </div>
-            <div class="field">
-                <label asp-for="Input.IncomingHost"></label>
-                <input asp-for="Input.IncomingHost" placeholder="imap.example.com">
-                <span asp-validation-for="Input.IncomingHost"></span>
-            </div>
-            <div class="field">
-                <label asp-for="Input.IncomingSecurity"></label>
-                <select asp-for="Input.IncomingSecurity" asp-items="security"></select>
-                <span asp-validation-for="Input.IncomingSecurity"></span>
-            </div>
-            <div class="field">
-                <label asp-for="Input.IncomingPort"></label>
-                <input asp-for="Input.IncomingPort">
-                <span asp-validation-for="Input.IncomingPort"></span>
-            </div>
-            <div class="field">
-                <label asp-for="Input.IncomingUsername"></label>
-                <input asp-for="Input.IncomingUsername" autocomplete="off">
-                <span asp-validation-for="Input.IncomingUsername"></span>
-            </div>
-            <div class="field">
-                <label asp-for="Input.IncomingPassword"></label>
-                <input asp-for="Input.IncomingPassword" autocomplete="new-password" placeholder="@(Model.IsNew ? "" : "unchanged")">
-                <span asp-validation-for="Input.IncomingPassword"></span>
-            </div>
+            @if (Model.Input.SignedInWith is null)
+            {
+                <div class="field">
+                    <label asp-for="Input.Protocol"></label>
+                    <select asp-for="Input.Protocol">
+                        <option value="Imap">IMAP</option>
+                        <option value="Pop3">POP3</option>
+                    </select>
+                    <span asp-validation-for="Input.Protocol"></span>
+                </div>
+                <div class="field">
+                    <label asp-for="Input.IncomingHost"></label>
+                    <input asp-for="Input.IncomingHost" placeholder="imap.example.com">
+                    <span asp-validation-for="Input.IncomingHost"></span>
+                </div>
+                <div class="field">
+                    <label asp-for="Input.IncomingSecurity"></label>
+                    <select asp-for="Input.IncomingSecurity" asp-items="security"></select>
+                    <span asp-validation-for="Input.IncomingSecurity"></span>
+                </div>
+                <div class="field">
+                    <label asp-for="Input.IncomingPort"></label>
+                    <input asp-for="Input.IncomingPort">
+                    <span asp-validation-for="Input.IncomingPort"></span>
+                </div>
+                <div class="field">
+                    <label asp-for="Input.IncomingUsername"></label>
+                    <input asp-for="Input.IncomingUsername" autocomplete="off">
+                    <span asp-validation-for="Input.IncomingUsername"></span>
+                </div>
+                <div class="field">
+                    <label asp-for="Input.IncomingPassword"></label>
+                    <input asp-for="Input.IncomingPassword" autocomplete="new-password" placeholder="@(Model.IsNew ? "" : "unchanged")">
+                    <span asp-validation-for="Input.IncomingPassword"></span>
+                </div>
+            }
+            else
+            {
+                <input type="hidden" asp-for="Input.SignedInWith">
+                <input type="hidden" asp-for="Input.Protocol">
+                <input type="hidden" asp-for="Input.IncomingHost">
+                <input type="hidden" asp-for="Input.IncomingSecurity">
+                <input type="hidden" asp-for="Input.IncomingPort">
+                <input type="hidden" asp-for="Input.IncomingUsername">
+                <p class="muted">You signed in with @ProviderSignInOptions.NameOf(Model.Input.SignedInWith), so the server settings are fixed.</p>
+            }
             <div class="field">
                 <label asp-for="Input.Folders"></label>
                 <input asp-for="Input.Folders">
@@ -92,36 +106,71 @@
     </fieldset>
     <fieldset class="card">
         <h2>Outgoing mail (optional)</h2>
-        <p class="muted">Only needed when AI clients may send from this account. Leave user name and password empty to use those of incoming mail.</p>
+        @if (Model.Input.SignedInWith is null)
+        {
+            <p class="muted">Only needed when AI clients may send from this account. Leave user name and password empty to use those of incoming mail.</p>
+            <div class="grid">
+                <div class="field">
+                    <label asp-for="Input.SmtpHost"></label>
+                    <input asp-for="Input.SmtpHost" placeholder="smtp.example.com">
+                    <span asp-validation-for="Input.SmtpHost"></span>
+                </div>
+                <div class="field">
+                    <label asp-for="Input.SmtpSecurity"></label>
+                    <select asp-for="Input.SmtpSecurity" asp-items="security"></select>
+                    <span asp-validation-for="Input.SmtpSecurity"></span>
+                </div>
+                <div class="field">
+                    <label asp-for="Input.SmtpPort"></label>
+                    <input asp-for="Input.SmtpPort">
+                    <span asp-validation-for="Input.SmtpPort"></span>
+                </div>
+                <div class="field">
+                    <label asp-for="Input.SmtpUsername"></label>
+                    <input asp-for="Input.SmtpUsername" autocomplete="off">
+                    <span asp-validation-for="Input.SmtpUsername"></span>
+                </div>
+                <div class="field">
+                    <label asp-for="Input.SmtpPassword"></label>
+                    <input asp-for="Input.SmtpPassword" autocomplete="new-password">
+                    <span asp-validation-for="Input.SmtpPassword"></span>
+                </div>
+            </div>
+        }
+        else
+        {
+            <input type="hidden" asp-for="Input.SmtpHost">
+            <input type="hidden" asp-for="Input.SmtpSecurity">
+            <input type="hidden" asp-for="Input.SmtpPort">
+            <p class="muted">Only used when AI clients may send from this account.</p>
+        }
+        <div class="check"><input asp-for="Input.SendEnabled"><label asp-for="Input.SendEnabled"></label></div>
+        <div class="field">
+            <label asp-for="Input.AllowedRecipients"></label>
+            <input asp-for="Input.AllowedRecipients" placeholder="everyone">
+            <span class="muted">Addresses or domains, separated by commas, for example <code>ann@example.com, example.org</code>. Leave empty to allow everyone.</span>
+            <span asp-validation-for="Input.AllowedRecipients"></span>
+        </div>
+        <div class="check"><input asp-for="Input.SaveSentCopy"><label asp-for="Input.SaveSentCopy"></label></div>
+        <p class="muted">Gmail and Outlook.com already do this themselves. Leave it off there, or you get every message twice.</p>
+        <p class="warning">Sending cannot be undone, and a malicious message could try to trick an AI client into sending mail. Turn this on only for accounts where you need it.</p>
+    </fieldset>
+    <fieldset class="card">
+        <h2>Drafts (optional, IMAP only)</h2>
+        <p class="muted">A draft is saved in your mailbox, and you send it yourself. That is safer than letting an AI client send.</p>
+        <div class="check"><input asp-for="Input.DraftsEnabled"><label asp-for="Input.DraftsEnabled"></label></div>
         <div class="grid">
             <div class="field">
-                <label asp-for="Input.SmtpHost"></label>
-                <input asp-for="Input.SmtpHost" placeholder="smtp.example.com">
-                <span asp-validation-for="Input.SmtpHost"></span>
+                <label asp-for="Input.DraftsFolder"></label>
+                <input asp-for="Input.DraftsFolder" placeholder="found automatically">
+                <span asp-validation-for="Input.DraftsFolder"></span>
             </div>
             <div class="field">
-                <label asp-for="Input.SmtpSecurity"></label>
-                <select asp-for="Input.SmtpSecurity" asp-items="security"></select>
-                <span asp-validation-for="Input.SmtpSecurity"></span>
-            </div>
-            <div class="field">
-                <label asp-for="Input.SmtpPort"></label>
-                <input asp-for="Input.SmtpPort">
-                <span asp-validation-for="Input.SmtpPort"></span>
-            </div>
-            <div class="field">
-                <label asp-for="Input.SmtpUsername"></label>
-                <input asp-for="Input.SmtpUsername" autocomplete="off">
-                <span asp-validation-for="Input.SmtpUsername"></span>
-            </div>
-            <div class="field">
-                <label asp-for="Input.SmtpPassword"></label>
-                <input asp-for="Input.SmtpPassword" autocomplete="new-password">
-                <span asp-validation-for="Input.SmtpPassword"></span>
+                <label asp-for="Input.SentFolder"></label>
+                <input asp-for="Input.SentFolder" placeholder="found automatically">
+                <span asp-validation-for="Input.SentFolder"></span>
             </div>
         </div>
-        <div class="check"><input asp-for="Input.SendEnabled"><label asp-for="Input.SendEnabled"></label></div>
-        <p class="warning">Sending cannot be undone, and a malicious message could try to trick an AI client into sending mail. Turn this on only for accounts where you need it.</p>
     </fieldset>
     <div class="row">
         <button>Save</button>
