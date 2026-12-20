@@ -121,7 +121,32 @@
             </div>
         </div>
         <div class="check"><input asp-for="Input.SendEnabled"><label asp-for="Input.SendEnabled"></label></div>
+        <div class="field">
+            <label asp-for="Input.AllowedRecipients"></label>
+            <input asp-for="Input.AllowedRecipients" placeholder="everyone">
+            <span class="muted">Addresses or domains, separated by commas, for example <code>ann@example.com, example.org</code>. Leave empty to allow everyone.</span>
+            <span asp-validation-for="Input.AllowedRecipients"></span>
+        </div>
+        <div class="check"><input asp-for="Input.SaveSentCopy"><label asp-for="Input.SaveSentCopy"></label></div>
+        <p class="muted">Gmail and Outlook.com already do this themselves. Leave it off there, or you get every message twice.</p>
         <p class="warning">Sending cannot be undone, and a malicious message could try to trick an AI client into sending mail. Turn this on only for accounts where you need it.</p>
+    </fieldset>
+    <fieldset class="card">
+        <h2>Drafts (optional, IMAP only)</h2>
+        <p class="muted">A draft is saved in your mailbox, and you send it yourself. That is safer than letting an AI client send.</p>
+        <div class="check"><input asp-for="Input.DraftsEnabled"><label asp-for="Input.DraftsEnabled"></label></div>
+        <div class="grid">
+            <div class="field">
+                <label asp-for="Input.DraftsFolder"></label>
+                <input asp-for="Input.DraftsFolder" placeholder="found automatically">
+                <span asp-validation-for="Input.DraftsFolder"></span>
+            </div>
+            <div class="field">
+                <label asp-for="Input.SentFolder"></label>
+                <input asp-for="Input.SentFolder" placeholder="found automatically">
+                <span asp-validation-for="Input.SentFolder"></span>
+            </div>
+        </div>
     </fieldset>
     <div class="row">
         <button>Save</button>

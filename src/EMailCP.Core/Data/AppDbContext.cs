@@ -42,6 +42,9 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
             e.Property(a => a.IncomingUsername).HasMaxLength(254);
             e.Property(a => a.SmtpUsername).HasMaxLength(254);
             e.Property(a => a.Folders).HasMaxLength(1000);
+            e.Property(a => a.DraftsFolder).HasMaxLength(200);
+            e.Property(a => a.SentFolder).HasMaxLength(200);
+            e.Property(a => a.AllowedRecipients).HasMaxLength(4000);
             e.Property(a => a.LastError).HasMaxLength(500);
         });
 

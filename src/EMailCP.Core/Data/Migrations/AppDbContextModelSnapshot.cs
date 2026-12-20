@@ -289,6 +289,11 @@ namespace EMailCP.Core.Data.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("AllowedRecipients")
+                        .IsRequired()
+                        .HasMaxLength(4000)
+                        .HasColumnType("TEXT");
+
                     b.Property<int>("CheckIntervalMinutes")
                         .HasColumnType("INTEGER");
 
@@ -298,6 +303,13 @@ namespace EMailCP.Core.Data.Migrations
                     b.Property<string>("DisplayName")
                         .IsRequired()
                         .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("DraftsEnabled")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("DraftsFolder")
+                        .HasMaxLength(200)
                         .HasColumnType("TEXT");
 
                     b.Property<string>("EmailAddress")
@@ -352,8 +364,15 @@ namespace EMailCP.Core.Data.Migrations
                     b.Property<int>("RetentionDays")
                         .HasColumnType("INTEGER");
 
+                    b.Property<bool>("SaveSentCopy")
+                        .HasColumnType("INTEGER");
+
                     b.Property<bool>("SendEnabled")
                         .HasColumnType("INTEGER");
+
+                    b.Property<string>("SentFolder")
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
 
                     b.Property<string>("SmtpHost")
                         .HasMaxLength(253)

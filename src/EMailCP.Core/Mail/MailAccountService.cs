@@ -140,6 +140,12 @@ public sealed class MailAccountService(AppDbContext db, ISecretProtector protect
         account.SmtpSecurity = input.SmtpSecurity;
         account.SmtpUsername = smtpUser;
         account.SendEnabled = input.SendEnabled;
+        account.AllowedRecipients = string.Join(", ",
+            new MailAccount { AllowedRecipients = input.AllowedRecipients ?? "" }.RecipientList());
+        account.SaveSentCopy = input.SaveSentCopy;
+        account.DraftsEnabled = input.DraftsEnabled;
+        account.DraftsFolder = Clean(input.DraftsFolder);
+        account.SentFolder = Clean(input.SentFolder);
         account.IsEnabled = input.IsEnabled;
         account.CheckIntervalMinutes = input.CheckIntervalMinutes;
         account.RetentionDays = input.RetentionDays;

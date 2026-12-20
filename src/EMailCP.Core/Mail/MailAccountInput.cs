@@ -66,6 +66,24 @@ public sealed class MailAccountInput : IValidatableObject
     [Display(Name = "Allow AI clients to send mail from this account")]
     public bool SendEnabled { get; set; }
 
+    [StringLength(4000)]
+    [Display(Name = "Only to these recipients")]
+    public string? AllowedRecipients { get; set; }
+
+    [Display(Name = "Put a copy of sent mail in the Sent folder")]
+    public bool SaveSentCopy { get; set; }
+
+    [Display(Name = "Allow AI clients to save drafts in this account")]
+    public bool DraftsEnabled { get; set; }
+
+    [StringLength(200)]
+    [Display(Name = "Drafts folder")]
+    public string? DraftsFolder { get; set; }
+
+    [StringLength(200)]
+    [Display(Name = "Sent folder")]
+    public string? SentFolder { get; set; }
+
     [Display(Name = "Account is active")]
     public bool IsEnabled { get; set; } = true;
 
@@ -93,6 +111,26 @@ public sealed class MailAccountInput : IValidatableObject
         {
             yield return new ValidationResult("Enter an outgoing server before you allow sending.", [nameof(SmtpHost)]);
         }
+
+        if (Protocol == IncomingProtocol.Pop3 && (DraftsEnabled || SaveSentCopy))
+        {
+            yield return new ValidationResult("Drafts and copies of sent mail need IMAP. POP3 has no folders.", [nameof(Protocol)]);
+        }
+
+        var recipients = new MailAccount { AllowedRecipients = AllowedRecipients ?? "" }.RecipientList();
+        if (recipients.FirstOrDefault(r => !IsRecipient(r)) is { } wrong)
+        {
+            yield return new ValidationResult(
+                $"\"{wrong}\" is not an address such as ann@example.com or a domain such as example.com.", [nameof(AllowedRecipients)]);
+        }
+    }
+
+    private static bool IsRecipient(string value)
+    {
+        var at = value.LastIndexOf('@');
+        var domain = value[(at + 1)..];
+        return domain.Contains('.', StringComparison.Ordinal) && Uri.CheckHostName(domain) == UriHostNameType.Dns
+            && (at <= 0 || !value[..at].Contains('@', StringComparison.Ordinal));
     }
 
     private static bool IsHost(string? host) =>
@@ -116,6 +154,11 @@ public sealed class MailAccountInput : IValidatableObject
             SmtpSecurity = account.SmtpSecurity,
             SmtpUsername = account.SmtpUsername,
             SendEnabled = account.SendEnabled,
+            AllowedRecipients = account.AllowedRecipients,
+            SaveSentCopy = account.SaveSentCopy,
+            DraftsEnabled = account.DraftsEnabled,
+            DraftsFolder = account.DraftsFolder,
+            SentFolder = account.SentFolder,
             IsEnabled = account.IsEnabled,
             CheckIntervalMinutes = account.CheckIntervalMinutes,
             RetentionDays = account.RetentionDays,

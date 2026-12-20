@@ -54,6 +54,8 @@ public static class McpSetup
         {
             MailTools.SendToolName => user.HasScope(OAuthSetup.SendScope)
                 && await services.GetRequiredService<MailSender>().AnySendableAsync(ToolInput.UserId(user), ct),
+            MailTools.DraftToolName => user.HasScope(OAuthSetup.DraftScope)
+                && await services.GetRequiredService<MailSender>().AnyDraftableAsync(ToolInput.UserId(user), ct),
             "list_calendars" or "search_events" or "get_event" or "find_free_time" =>
                 user.HasScope(OAuthSetup.CalendarReadScope)
                 && await services.GetRequiredService<CalendarReader>().AnyAsync(ToolInput.UserId(user), ct),

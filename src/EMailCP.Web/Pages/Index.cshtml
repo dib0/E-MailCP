@@ -24,6 +24,10 @@
             {
                 <span class="badge off">Paused</span>
             }
+            @if (account.DraftsEnabled)
+            {
+                <span class="badge">AI can save drafts</span>
+            }
             <span class="badge @(account.SendEnabled ? "off" : "")">@(account.SendEnabled ? "AI can read and send" : "AI can only read")</span>
         </div>
         <p>

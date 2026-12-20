@@ -54,6 +54,19 @@ public sealed class MailAccount
     /// <summary>Off by default. AI clients can only send from this account when the user turns this on.</summary>
     public bool SendEnabled { get; set; }
 
+    /// <summary>Addresses and domains AI clients may send to, separated by commas. Empty means everyone.</summary>
+    public string AllowedRecipients { get; set; } = "";
+
+    /// <summary>Off by default. Lets AI clients add messages to the Drafts folder (IMAP only).</summary>
+    public bool DraftsEnabled { get; set; }
+
+    /// <summary>Puts a copy of mail sent by AI clients in the Sent folder (IMAP only). Some providers do this themselves.</summary>
+    public bool SaveSentCopy { get; set; }
+
+    /// <summary>Empty means: find the folder automatically.</summary>
+    public string? DraftsFolder { get; set; }
+    public string? SentFolder { get; set; }
+
     /// <summary>When false the account is not checked and is invisible to AI clients.</summary>
     public bool IsEnabled { get; set; } = true;
 
@@ -67,6 +80,20 @@ public sealed class MailAccount
     public int ConsecutiveFailures { get; set; }
 
     public List<CachedMessage> Messages { get; } = [];
+
+    public IReadOnlyList<string> RecipientList() => AllowedRecipients
+        .Split([',', ';', ' ', '\r', '\n', '\t'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+    /// <summary>True when AI clients may send to this address. A domain in the list does not include its subdomains.</summary>
+    public bool MaySendTo(string address)
+    {
+        ArgumentNullException.ThrowIfNull(address);
+        var allowed = RecipientList();
+        var domain = address[(address.LastIndexOf('@') + 1)..];
+        return allowed.Count == 0 || allowed.Any(a => a.LastIndexOf('@') > 0
+            ? a.Equals(address, StringComparison.OrdinalIgnoreCase)
+            : a.TrimStart('@').Equals(domain, StringComparison.OrdinalIgnoreCase));
+    }
 
     public IReadOnlyList<string> FolderList()
     {

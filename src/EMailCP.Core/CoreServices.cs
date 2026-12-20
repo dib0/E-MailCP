@@ -45,6 +45,7 @@ public static class CoreServices
         services.AddScoped<MailAccountService>();
         services.AddScoped<MailQueryService>();
         services.AddScoped<AttachmentService>();
+        services.AddScoped<MailboxWriter>();
         services.AddScoped<MailSender>();
         services.AddScoped<UserAdminService>();
         services.AddScoped<DavClient>();

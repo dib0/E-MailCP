@@ -31,13 +31,18 @@ public sealed record OutgoingAttachment
 }
 
 public sealed record SentMessage(
-    string From, IReadOnlyList<string> Recipients, string Subject, string MessageId, IReadOnlyList<string> Attachments);
+    string From, IReadOnlyList<string> Recipients, string Subject, string MessageId, IReadOnlyList<string> Attachments,
+    string? Warning = null);
 
-/// <summary>Sends plain text mail for AI clients. All rules are enforced here, whatever the caller claims.</summary>
+public sealed record SavedDraft(string Folder, string Subject, IReadOnlyList<string> Recipients, IReadOnlyList<string> Attachments);
+
+/// <summary>Sends plain text mail for AI clients, or saves it as a draft. All rules are enforced here, whatever the caller claims.</summary>
 public sealed partial class MailSender(
     AppDbContext db,
     MailConnector connector,
     AttachmentService attachments,
+    MailboxWriter mailbox,
+    ChangeRecorder recorder,
     IOptions<MailOptions> options,
     TimeProvider time,
     ILogger<MailSender> logger)
@@ -54,23 +59,58 @@ public sealed partial class MailSender(
     public Task<bool> AnySendableAsync(Guid userId, CancellationToken ct) =>
         db.MailAccounts.AnyAsync(a => a.UserId == userId && a.IsEnabled && a.SendEnabled, ct);
 
+    /// <summary>True when the user allows drafts for at least one active account.</summary>
+    public Task<bool> AnyDraftableAsync(Guid userId, CancellationToken ct) =>
+        db.MailAccounts.AnyAsync(a => a.UserId == userId && a.IsEnabled && a.DraftsEnabled, ct);
+
+    /// <summary>Saves a message that the user can finish and send. Nobody receives anything.</summary>
+    /// <exception cref="RuleException">The request is refused or the mail server did not accept it.</exception>
+    public async Task<SavedDraft> SaveDraftAsync(Guid userId, SendRequest request, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var account = await AccountAsync(userId, request, ct);
+        if (!account.DraftsEnabled)
+        {
+            throw new MailRuleException("Drafts are turned off for this account. The user can turn them on in the portal.");
+        }
+
+        using var message = await BuildAsync(account, request, isDraft: true, ct);
+        var folder = "";
+        var change = new Change(userId, account.Id, request.ClientName, "Draft saved", account.EmailAddress, message.Subject ?? "");
+        await recorder.RunAsync(change, _options.MaxSendsPerHour, async () =>
+        {
+            try
+            {
+                folder = await mailbox.SaveDraftAsync(account, message, ct);
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                LogFailed(logger, ex, account.Id);
+                throw new MailRuleException($"The draft was not saved. {MailErrors.Describe(ex)}");
+            }
+        }, ct);
+        return new SavedDraft(folder, message.Subject ?? "", Recipients(message), Files(message));
+    }
+
     /// <exception cref="MailRuleException">The request is refused or the mail server did not accept it.</exception>
     public async Task<SentMessage> SendAsync(Guid userId, SendRequest request, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(request);
 
-        var account = await db.MailAccounts.AsNoTracking()
-            .FirstOrDefaultAsync(a => a.Id == request.AccountId && a.UserId == userId && a.IsEnabled, ct)
-            ?? throw new MailRuleException("Unknown mail account.");
+        var account = await AccountAsync(userId, request, ct);
         if (!account.SendEnabled)
         {
             throw new MailRuleException("Sending is turned off for this account. The user can turn it on in the portal.");
         }
 
-        using var message = await BuildAsync(account, request, ct);
-        var files = message.Attachments.Select(a => a.ContentDisposition?.FileName ?? "").ToList();
-        var recipients = message.To.Mailboxes.Concat(message.Cc.Mailboxes).Concat(message.Bcc.Mailboxes)
-            .Select(m => m.Address).ToList();
+        using var message = await BuildAsync(account, request, isDraft: false, ct);
+        var files = Files(message);
+        var recipients = Recipients(message);
+        if (recipients.Find(r => !account.MaySendTo(r)) is { } refused)
+        {
+            throw new MailRuleException($"The user does not allow sending to {refused} from this account. Nobody received the message.");
+        }
+
         var logId = await RegisterAsync(userId, account, message.Subject ?? "", recipients, files, request.ClientName, ct);
 
         try
@@ -86,7 +126,37 @@ public sealed partial class MailSender(
         }
 
         await FinishAsync(logId, true, null);
-        return new SentMessage(account.EmailAddress, recipients, message.Subject ?? "", message.MessageId ?? "", files);
+        return new SentMessage(account.EmailAddress, recipients, message.Subject ?? "", message.MessageId ?? "", files,
+            account.SaveSentCopy ? await SaveCopyAsync(account, message) : null);
+    }
+
+    private async Task<MailAccount> AccountAsync(Guid userId, SendRequest request, CancellationToken ct) =>
+        await db.MailAccounts.AsNoTracking()
+            .FirstOrDefaultAsync(a => a.Id == request.AccountId && a.UserId == userId && a.IsEnabled, ct)
+            ?? throw new MailRuleException("Unknown mail account.");
+
+    private static List<string> Recipients(MimeMessage message) =>
+        message.To.Mailboxes.Concat(message.Cc.Mailboxes).Concat(message.Bcc.Mailboxes).Select(m => m.Address).ToList();
+
+    private static List<string> Files(MimeMessage message) =>
+        message.Attachments.Select(a => a.ContentDisposition?.FileName ?? "").ToList();
+
+    /// <summary>
+    /// The mail is already sent, so a problem here is only a warning. An error would make the client send it again.
+    /// </summary>
+    private async Task<string?> SaveCopyAsync(MailAccount account, MimeMessage message)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(_options.CheckTimeoutSeconds));
+        try
+        {
+            await mailbox.SaveSentAsync(account, message, timeout.Token);
+            return null;
+        }
+        catch (Exception ex)
+        {
+            LogCopyFailed(logger, ex, account.Id);
+            return $"The message was sent, but there is no copy in the Sent folder. {MailErrors.Describe(ex)}";
+        }
     }
 
     private async Task TransmitAsync(MailAccount account, MimeMessage message, CancellationToken ct)
@@ -106,7 +176,8 @@ public sealed partial class MailSender(
         }
     }
 
-    private async Task<MimeMessage> BuildAsync(MailAccount account, SendRequest request, CancellationToken ct)
+    private async Task<MimeMessage> BuildAsync(
+        MailAccount account, SendRequest request, bool isDraft, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(request.Body) || request.Body.Length > _options.MaxBodyChars)
         {
@@ -121,7 +192,7 @@ public sealed partial class MailSender(
             AddRecipients(message.Cc, request.Cc);
             AddRecipients(message.Bcc, request.Bcc);
             var count = message.To.Count + message.Cc.Count + message.Bcc.Count;
-            if (count == 0 || count > _options.MaxRecipients)
+            if ((count == 0 && !isDraft) || count > _options.MaxRecipients)
             {
                 throw new MailRuleException($"Give between 1 and {_options.MaxRecipients} recipients.");
             }
@@ -312,6 +383,9 @@ public sealed partial class MailSender(
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Sending from mail account {AccountId} failed")]
     private static partial void LogFailed(ILogger logger, Exception exception, Guid accountId);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Saving a copy of sent mail of account {AccountId} failed")]
+    private static partial void LogCopyFailed(ILogger logger, Exception exception, Guid accountId);
 
     [LoggerMessage(Level = LogLevel.Debug, Message = "SMTP server of account {AccountId} closed the connection early")]
     private static partial void LogDisconnect(ILogger logger, Exception exception, Guid accountId);

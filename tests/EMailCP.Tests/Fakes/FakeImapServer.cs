@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -32,11 +33,17 @@ public sealed record FakeImapMail(uint Uid, DateTimeOffset Received, string Subj
     }
 }
 
-/// <summary>Understands just enough IMAP for a read-only client, and refuses every command that could change mail.</summary>
+/// <summary>Understands just enough IMAP for a read-only client, and refuses every command that could change existing mail.</summary>
 public sealed partial class FakeImapServer : FakeServer
 {
     public Dictionary<string, List<FakeImapMail>> Folders { get; } =
         new(StringComparer.OrdinalIgnoreCase) { ["INBOX"] = [] };
+
+    /// <summary>Tells the purpose of a folder (RFC 6154), by folder name. Empty: the server does not support that.</summary>
+    public Dictionary<string, string> SpecialUse { get; } = [];
+    public ConcurrentQueue<(string Folder, string Flags, string Message)> Appended { get; } = new();
+
+    private string Capabilities => "IMAP4rev1 AUTH=PLAIN SASL-IR" + (SpecialUse.Count > 0 ? " SPECIAL-USE" : "");
 
     public uint UidValidity { get; set; } = 7;
     public List<FakeImapMail> Inbox => Folders["INBOX"];
@@ -44,7 +51,7 @@ public sealed partial class FakeImapServer : FakeServer
     protected override async Task ServeAsync(StreamReader reader, StreamWriter writer)
     {
         List<FakeImapMail> open = [];
-        await writer.WriteLineAsync("* OK [CAPABILITY IMAP4rev1 AUTH=PLAIN SASL-IR] ready");
+        await writer.WriteLineAsync($"* OK [CAPABILITY {Capabilities}] ready");
         while (await ReadAsync(reader) is { } line)
         {
             var split = line.Split(' ', 3);
@@ -58,7 +65,7 @@ public sealed partial class FakeImapServer : FakeServer
             switch (verb)
             {
                 case "CAPABILITY":
-                    await writer.WriteLineAsync("* CAPABILITY IMAP4rev1 AUTH=PLAIN SASL-IR");
+                    await writer.WriteLineAsync($"* CAPABILITY {Capabilities}");
                     break;
                 case "AUTHENTICATE":
                     if (!IsValidPlainLogin(rest.Split(' ')[1]))
@@ -72,9 +79,17 @@ public sealed partial class FakeImapServer : FakeServer
                     var pattern = rest.Split(' ')[^1].Trim('"');
                     foreach (var name in Folders.Keys.Where(k => pattern is "*" or "%" || k.Equals(pattern, StringComparison.OrdinalIgnoreCase)))
                     {
-                        await writer.WriteLineAsync($"* LIST (\\HasNoChildren) \"/\" \"{name}\"");
+                        await writer.WriteLineAsync($"* LIST (\\HasNoChildren{(SpecialUse.TryGetValue(name, out var use) ? " " + use : "")}) \"/\" \"{name}\"");
                     }
 
+                    break;
+                case "APPEND":
+                    var append = AppendArguments().Match(rest);
+                    await writer.WriteLineAsync("+ go ahead");
+                    var content = new char[int.Parse(append.Groups[3].Value, CultureInfo.InvariantCulture)];
+                    await reader.ReadBlockAsync(content);
+                    await reader.ReadLineAsync();
+                    Appended.Enqueue((append.Groups[1].Value, append.Groups[2].Value, new string(content)));
                     break;
                 case "EXAMINE":
                     open = Folders[rest.Split(" (")[0].Trim('"')];
@@ -162,6 +177,9 @@ public sealed partial class FakeImapServer : FakeServer
         var ends = range.Split(':').Select(uint.Parse).ToArray();
         return uid >= ends.Min() && uid <= ends.Max();
     });
+
+    [GeneratedRegex("^\"?([^\"]+?)\"? \\(([^)]*)\\).*\\{(\\d+)\\}$")]
+    private static partial Regex AppendArguments();
 
     [GeneratedRegex("SINCE \"?([0-9]+-[A-Za-z]+-[0-9]+)")]
     private static partial Regex SinceDate();
