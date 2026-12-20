@@ -282,6 +282,24 @@ public sealed class SignInTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Calendars_also_work_without_access_to_contacts()
+    {
+        await using var dav = await FakeDavServer.StartAsync();
+        await using var contacts = await FakeDavServer.StartAsync();
+        contacts.Intercept = c =>
+        {
+            c.Response.StatusCode = 403;
+            return Task.FromResult(true);
+        };
+        var settings = Settings(dav: dav);
+        settings["SignIn:Google:ContactsUrl"] = contacts.Url;
+        await using var fixture = await CoreFixture.CreateAsync(settings);
+        await FinishAsync(fixture, calendars: true);
+        Assert.NotEmpty(contacts.Requests);
+        Assert.Equal(2, await fixture.Db.DavCollections.CountAsync());
+    }
+
+    [Fact]
     public async Task Portal_signs_in_and_only_accepts_its_own_answers()
     {
         await using var dav = await FakeDavServer.StartAsync();

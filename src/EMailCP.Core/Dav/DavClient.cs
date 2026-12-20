@@ -68,15 +68,18 @@ public sealed class DavClient(
     public async Task<IReadOnlyList<FoundCollection>?> FindAddressBooksAsync(DavAccount account, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(account);
+
+        // After signing in at a provider the address is ours, and the user may have refused access to contacts.
+        var isRequested = account.ContactsUrl is not null && account.LoginId is null;
         try
         {
             var found = await DiscoverAsync(account, new Uri(account.ContactsUrl ?? account.ServerUrl), "/.well-known/carddav",
                 Card + "addressbook-home-set", Card + "addressbook", ct);
-            return found is null && account.ContactsUrl is not null
+            return found is null && isRequested
                 ? throw new RuleException("No address books were found at the contacts address. Check it with your provider.")
                 : (found ?? []).Select(Describe).DistinctBy(c => c.Url).Take(MaxCollections).ToList();
         }
-        catch (RuleException) when (account.ContactsUrl is null)
+        catch (RuleException) when (!isRequested)
         {
             // Many calendar servers have no contacts, and answer in all kinds of ways.
             return null;
