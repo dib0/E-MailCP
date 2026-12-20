@@ -17,6 +17,15 @@ public sealed class DavAccount
     /// <summary>IANA name, for example Europe/Amsterdam. Used when a time comes without a zone.</summary>
     public string TimeZone { get; set; } = "UTC";
 
+    /// <summary>
+    /// Off by default. Lets AI clients invite people and answer invitations, after which the calendar server may send
+    /// mail to them. Also needs permission to send mail.
+    /// </summary>
+    public bool InvitationsEnabled { get; set; }
+
+    /// <summary>The address that stands for the user in the list of participants.</summary>
+    public string EmailAddress { get; set; } = "";
+
     /// <summary>When false the account is invisible to AI clients.</summary>
     public bool IsEnabled { get; set; } = true;
 

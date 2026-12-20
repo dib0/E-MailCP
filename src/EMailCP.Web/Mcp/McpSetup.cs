@@ -62,6 +62,9 @@ public static class McpSetup
             "create_event" or "update_event" or "delete_event" =>
                 user.HasScope(OAuthSetup.CalendarWriteScope)
                 && await services.GetRequiredService<CalendarWriter>().AnyAsync(ToolInput.UserId(user), ct),
+            "respond_to_invitation" =>
+                user.HasScope(OAuthSetup.CalendarWriteScope) && user.HasScope(OAuthSetup.SendScope)
+                && await services.GetRequiredService<CalendarWriter>().AnyInvitableAsync(ToolInput.UserId(user), ct),
             _ => true,
         };
 }

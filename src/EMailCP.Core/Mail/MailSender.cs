@@ -325,18 +325,18 @@ public sealed partial class MailSender(
     {
         foreach (var address in addresses ?? [])
         {
-            if (string.IsNullOrWhiteSpace(address)
-                || address.AsSpan().ContainsAny('\r', '\n')
-                || !MailboxAddress.TryParse(address, out var mailbox)
-                || mailbox.Address.IndexOf('@', StringComparison.Ordinal) <= 0
-                || mailbox.Address.EndsWith('@'))
-            {
-                throw new MailRuleException("One of the recipients is not a valid e-mail address.");
-            }
-
-            list.Add(mailbox);
+            list.Add(ParseAddress(address)
+                ?? throw new MailRuleException("One of the recipients is not a valid e-mail address."));
         }
     }
+
+    /// <summary>Null when the text is not exactly one address.</summary>
+    internal static MailboxAddress? ParseAddress(string? text) =>
+        !string.IsNullOrWhiteSpace(text)
+        && !text.AsSpan().ContainsAny('\r', '\n')
+        && MailboxAddress.TryParse(text, out var mailbox)
+        && mailbox.Address.IndexOf('@', StringComparison.Ordinal) > 0
+        && !mailbox.Address.EndsWith('@') ? mailbox : null;
 
     /// <summary>Writes the audit record before sending, so an attempt is on file even if the server crashes halfway.</summary>
     private async Task<long> RegisterAsync(Guid userId, MailAccount account, string subject,

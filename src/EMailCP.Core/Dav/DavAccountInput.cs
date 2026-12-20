@@ -30,6 +30,13 @@ public sealed class DavAccountInput : IValidatableObject
     [Display(Name = "Time zone")]
     public string TimeZone { get; set; } = "UTC";
 
+    [Display(Name = "Allow AI clients to invite people and to answer invitations")]
+    public bool InvitationsEnabled { get; set; }
+
+    [StringLength(254)]
+    [Display(Name = "Your e-mail address in invitations")]
+    public string? EmailAddress { get; set; }
+
     [Display(Name = "Account is active")]
     public bool IsEnabled { get; set; } = true;
 
@@ -56,6 +63,12 @@ public sealed class DavAccountInput : IValidatableObject
         if (DateTimeZoneProviders.Tzdb.GetZoneOrNull(TimeZone) is null)
         {
             yield return new ValidationResult("Choose a time zone from the list.", [nameof(TimeZone)]);
+        }
+
+        var hasAddress = !string.IsNullOrWhiteSpace(EmailAddress);
+        if (InvitationsEnabled ? !CalendarPeople.IsAddress(EmailAddress?.Trim()) : hasAddress && !CalendarPeople.IsAddress(EmailAddress!.Trim()))
+        {
+            yield return new ValidationResult("Enter the e-mail address on which you are invited.", [nameof(EmailAddress)]);
         }
 
         if (Username.Contains(':', StringComparison.Ordinal))
@@ -94,6 +107,8 @@ public sealed class DavAccountInput : IValidatableObject
             ServerUrl = account.ServerUrl,
             Username = account.Username,
             TimeZone = account.TimeZone,
+            InvitationsEnabled = account.InvitationsEnabled,
+            EmailAddress = account.EmailAddress,
             IsEnabled = account.IsEnabled,
             Collections = account.Collections.OrderBy(c => c.Name, StringComparer.OrdinalIgnoreCase)
                 .Select(c => new CollectionInput

@@ -75,6 +75,8 @@ public sealed class DavAccountService(AppDbContext db, ISecretProtector protecto
         account.ServerUrl = server.AbsoluteUri;
         account.Username = username;
         account.TimeZone = input.TimeZone;
+        account.InvitationsEnabled = input.InvitationsEnabled;
+        account.EmailAddress = (input.EmailAddress ?? "").Trim();
         account.IsEnabled = input.IsEnabled;
         if (hasPassword)
         {

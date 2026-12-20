@@ -68,6 +68,16 @@
             <p class="warning">Changing includes deleting. Anyone who can invite you can put text in your calendar that tries to mislead an AI client. Turn this on only for calendars where you need it.</p>
         </fieldset>
     }
+    <fieldset class="card">
+        <h2>Invitations (optional)</h2>
+        <div class="field">
+            <label asp-for="Input.EmailAddress"></label>
+            <input asp-for="Input.EmailAddress" type="email" placeholder="you@example.com">
+            <span asp-validation-for="Input.EmailAddress"></span>
+        </div>
+        <div class="check"><input asp-for="Input.InvitationsEnabled"><label asp-for="Input.InvitationsEnabled"></label></div>
+        <p class="warning">Most calendar servers send mail to the participants. So an AI client also needs your permission to send mail, and changing must be on for the calendar.</p>
+    </fieldset>
     <div class="row">
         <button>Save</button>
         <a asp-page="/Calendars/Index">Cancel</a>

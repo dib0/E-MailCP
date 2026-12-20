@@ -18,4 +18,10 @@ public sealed class DavOptions
 
     /// <summary>For each calendar account.</summary>
     [Range(1, 10_000)] public int MaxChangesPerHour { get; set; } = 60;
+
+    /// <summary>A change that may send mail is refused after this many changes in an hour.</summary>
+    [Range(1, 10_000)] public int MaxInvitationsPerHour { get; set; } = 20;
+
+    /// <summary>For each event that an AI client adds or changes.</summary>
+    [Range(1, 1000)] public int MaxParticipants { get; set; } = 20;
 }

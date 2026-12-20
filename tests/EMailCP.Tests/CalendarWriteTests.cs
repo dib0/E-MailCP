@@ -42,10 +42,10 @@ public sealed class CalendarWriteTests : IAsyncLifetime
 
     private string Stored(string name) => _server.Folders["work"].Items[name].Content;
 
-    private Task<CalendarEntry> CreateAsync(EventInput input) => Writer.CreateAsync(_fixture.UserId, _work, input, "Claude", _fixture.Ct);
+    private Task<CalendarEntry> CreateAsync(EventInput input) => Writer.CreateAsync(_fixture.UserId, _work, input, new("Claude"), _fixture.Ct);
 
     private Task<CalendarEntry> UpdateAsync(string name, EventInput input, string? occurrence = null) =>
-        Writer.UpdateAsync(_fixture.UserId, Id(name), occurrence, input, "Claude", _fixture.Ct);
+        Writer.UpdateAsync(_fixture.UserId, Id(name), occurrence, input, new("Claude"), _fixture.Ct);
 
     private static async Task RefusedAsync(string expected, Func<Task> action) =>
         Assert.Contains(expected, (await Assert.ThrowsAsync<RuleException>(action)).Message, StringComparison.Ordinal);
@@ -137,8 +137,8 @@ public sealed class CalendarWriteTests : IAsyncLifetime
         Assert.Equal(2, System.Text.RegularExpressions.Regex.Count(Stored("s.ics"), "BEGIN:VEVENT"));
         Assert.Single(System.Text.RegularExpressions.Regex.Matches(Stored("s.ics"), "RRULE:FREQ=WEEKLY"));
 
-        Assert.Equal("Weekly", await Writer.DeleteAsync(_fixture.UserId, Id("s.ics"), "20260511T070000Z", "Claude", _fixture.Ct));
-        await Writer.DeleteAsync(_fixture.UserId, Id("s.ics"), "20260518T070000Z", "Claude", _fixture.Ct);
+        Assert.Equal("Weekly", await Writer.DeleteAsync(_fixture.UserId, Id("s.ics"), "20260511T070000Z", new("Claude"), _fixture.Ct));
+        await Writer.DeleteAsync(_fixture.UserId, Id("s.ics"), "20260518T070000Z", new("Claude"), _fixture.Ct);
         Assert.Equal([Utc(5, 4, 7), Utc(5, 25, 7)], await StartsAsync(Utc(5, 1), Utc(5, 30)));
 
         await RefusedAsync("does not take place", () => UpdateAsync("s.ics", new() { Title = "x" }, "20260518T070000Z"));
@@ -164,7 +164,7 @@ public sealed class CalendarWriteTests : IAsyncLifetime
         await UpdateAsync("s.ics", new() { Recurrence = "none" });
         Assert.Equal([Utc(5, 5, 8)], await StartsAsync(Utc(5, 1), Utc(5, 15)));
 
-        await Writer.DeleteAsync(_fixture.UserId, Id("s.ics"), null, "Claude", _fixture.Ct);
+        await Writer.DeleteAsync(_fixture.UserId, Id("s.ics"), null, new("Claude"), _fixture.Ct);
         Assert.Empty(_server.Folders["work"].Items);
         await RefusedAsync("no longer exists", () => UpdateAsync("s.ics", new() { Title = "x" }));
     }
@@ -180,7 +180,7 @@ public sealed class CalendarWriteTests : IAsyncLifetime
         var title = new EventInput { Title = "y" };
 
         await RefusedAsync("participants", () => UpdateAsync("invited.ics", title));
-        await RefusedAsync("participants", () => Writer.DeleteAsync(_fixture.UserId, Id("invited.ics"), null, "", _fixture.Ct));
+        await RefusedAsync("participants", () => Writer.DeleteAsync(_fixture.UserId, Id("invited.ics"), null, new(""), _fixture.Ct));
         await RefusedAsync("cannot be read", () => UpdateAsync("broken.ics", title));
         await RefusedAsync("cannot be read", () => UpdateAsync("fast.ics", title));
         await RefusedAsync("Only a part", () => UpdateAsync("part.ics", title));
@@ -200,13 +200,13 @@ public sealed class CalendarWriteTests : IAsyncLifetime
             return Task.FromResult(false);
         };
         await RefusedAsync("someone else", () => UpdateAsync("a.ics", title));
-        await RefusedAsync("someone else", () => Writer.DeleteAsync(_fixture.UserId, Id("a.ics"), null, "", _fixture.Ct));
+        await RefusedAsync("someone else", () => Writer.DeleteAsync(_fixture.UserId, Id("a.ics"), null, new(""), _fixture.Ct));
         _server.Intercept = null;
         Assert.Contains("theirs", Stored("a.ics"), StringComparison.Ordinal);
         Assert.Contains("someone else", (await _fixture.Db.Changes.AsNoTracking().OrderBy(c => c.Id).LastAsync()).Error, StringComparison.Ordinal);
 
         var eve = await _fixture.AddUserAsync("eve");
-        await RefusedAsync("Unknown calendar", () => Writer.UpdateAsync(eve, Id("a.ics"), null, title, "", _fixture.Ct));
+        await RefusedAsync("Unknown calendar", () => Writer.UpdateAsync(eve, Id("a.ics"), null, title, new(""), _fixture.Ct));
         Assert.False(await Writer.AnyAsync(eve, _fixture.Ct));
         Assert.True(await Writer.AnyAsync(_fixture.UserId, _fixture.Ct));
         await _fixture.Db.DavCollections.ExecuteUpdateAsync(s => s.SetProperty(c => c.WriteEnabled, false));
