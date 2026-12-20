@@ -11,6 +11,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
     public DbSet<MailAccount> MailAccounts => Set<MailAccount>();
     public DbSet<CachedMessage> Messages => Set<CachedMessage>();
     public DbSet<SentMailLog> SentMail => Set<SentMailLog>();
+    public DbSet<ChangeLog> Changes => Set<ChangeLog>();
     public DbSet<DavAccount> DavAccounts => Set<DavAccount>();
     public DbSet<DavCollection> DavCollections => Set<DavCollection>();
 
@@ -57,6 +58,13 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
             e.HasOne(s => s.User).WithMany().HasForeignKey(s => s.UserId).OnDelete(DeleteBehavior.Cascade);
             e.HasIndex(s => new { s.UserId, s.CreatedUtc });
             e.HasIndex(s => new { s.MailAccountId, s.CreatedUtc });
+        });
+
+        builder.Entity<ChangeLog>(e =>
+        {
+            e.HasOne(c => c.User).WithMany().HasForeignKey(c => c.UserId).OnDelete(DeleteBehavior.Cascade);
+            e.HasIndex(c => new { c.UserId, c.CreatedUtc });
+            e.HasIndex(c => new { c.AccountId, c.CreatedUtc });
         });
 
         builder.Entity<DavAccount>(e =>

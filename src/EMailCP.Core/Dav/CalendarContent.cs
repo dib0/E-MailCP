@@ -133,7 +133,7 @@ internal static class CalendarContent
             if (occurrence is null)
             {
                 var first = main ?? calendar.Events.FirstOrDefault();
-                return first is null ? null : Describe(first, first.Start!, End(first), null, zone);
+                return first is null ? null : Describe(first, zone);
             }
 
             var changed = calendar.Events.FirstOrDefault(e =>
@@ -193,6 +193,9 @@ internal static class CalendarContent
     private static CalDateTime End(CalendarEvent item) => item.End
         ?? (item.Duration is { } duration ? item.Start!.Add(duration)
         : item.Start!.HasTime ? item.Start : item.Start.AddDays(1));
+
+    public static CalendarEntry Describe(CalendarEvent item, DateTimeZone zone) =>
+        Describe(item, item.Start!, End(item), null, zone);
 
     private static CalendarEntry Describe(
         CalendarEvent item, CalDateTime start, CalDateTime end, string? occurrence, DateTimeZone zone)

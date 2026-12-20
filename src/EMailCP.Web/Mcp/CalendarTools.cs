@@ -24,7 +24,7 @@ public sealed class CalendarTools(CalendarReader reader, TimeProvider time)
     private const string ZoneHelp =
         "IANA time zone for the times in the question and the answer, for example Europe/Amsterdam. Normally left out: then it is the zone the user set.";
 
-    public sealed record CalendarInfo(string CalendarId, string Name, string Account, string TimeZone);
+    public sealed record CalendarInfo(string CalendarId, string Name, string Account, string TimeZone, bool CanChange);
 
     public sealed record CalendarList(string Now, string TimeZone, IReadOnlyList<CalendarInfo> Calendars);
 
@@ -48,9 +48,11 @@ public sealed class CalendarTools(CalendarReader reader, TimeProvider time)
     public Task<CalendarList> ListCalendarsAsync(ClaimsPrincipal user, CancellationToken ct) => RunAsync(user, async userId =>
     {
         var calendars = await reader.CalendarsAsync(userId, ct);
+        var mayChange = user.HasScope(OAuthSetup.CalendarWriteScope);
         var zone = await reader.ZoneAsync(userId, null, null, ct);
         return new CalendarList(CalendarTime.Format(Now, zone), zone.Id, calendars.Select(c =>
-            new CalendarInfo(c.Id.ToString(), c.Name, c.Account!.DisplayName, c.Account.TimeZone)).ToList());
+            new CalendarInfo(c.Id.ToString(), c.Name, c.Account!.DisplayName, c.Account.TimeZone,
+                mayChange && c.WriteEnabled)).ToList());
     });
 
     [McpServerTool(Name = "search_events", Title = "Search events", ReadOnly = true, Idempotent = true, OpenWorld = true)]
@@ -139,7 +141,7 @@ public sealed class CalendarTools(CalendarReader reader, TimeProvider time)
         TimeOnly.TryParseExact(value, "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out var clock)
             ? clock : throw new RuleException($"{name} must look like 09:00.");
 
-    private static EventInfo Info(CalendarEntry e, DateTimeZone zone) => new(
+    internal static EventInfo Info(CalendarEntry e, DateTimeZone zone) => new(
         new ItemId(e.CalendarId, e.ResourceName).ToString(), e.Occurrence, e.CalendarName, e.Title,
         e.Days is { } days ? Day(days.First) : CalendarTime.Format(e.StartUtc, zone),
         e.Days is { } range ? Day(range.Last) : CalendarTime.Format(e.EndUtc, zone),

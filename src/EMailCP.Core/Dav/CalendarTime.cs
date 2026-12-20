@@ -29,8 +29,7 @@ public static class CalendarTime
         GivenTime? given = null;
         if (DateOnly.TryParseExact(value, "yyyy-MM-dd", culture, DateTimeStyles.None, out var date) && InRange(date.Year))
         {
-            var day = date.ToDateTime(TimeOnly.MinValue);
-            given = new GivenTime(true, day, StartOfDay(date, zone));
+            given = Day(date, zone);
         }
         else if (DateTime.TryParseExact(value, LocalFormats, culture, DateTimeStyles.None, out var local) && InRange(local.Year))
         {
@@ -38,12 +37,17 @@ public static class CalendarTime
         }
         else if (DateTimeOffset.TryParseExact(value, OffsetFormats, culture, DateTimeStyles.None, out var exact) && InRange(exact.Year))
         {
-            given = new GivenTime(false, ToLocal(exact.UtcDateTime, zone), exact.UtcDateTime);
+            given = Moment(exact.UtcDateTime, zone);
         }
 
         return given ?? throw new RuleException(
             $"{name} is not a valid time. Use 2026-05-31 for a whole day, or 2026-05-31T09:00 for a time.");
     }
+
+    internal static GivenTime Day(DateOnly date, DateTimeZone zone) =>
+        new(true, date.ToDateTime(TimeOnly.MinValue), StartOfDay(date, zone));
+
+    internal static GivenTime Moment(DateTime utc, DateTimeZone zone) => new(false, ToLocal(utc, zone), utc);
 
     public static DateTime StartOfDay(DateOnly date, DateTimeZone zone)
     {

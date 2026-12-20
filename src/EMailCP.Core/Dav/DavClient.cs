@@ -122,6 +122,27 @@ public sealed class DavClient(IHttpClientFactory clients, ISecretProtector prote
         return new DavResource(name, answer.ETag, answer.Body);
     }
 
+    /// <summary>Stores a resource, but never over a version the caller has not seen.</summary>
+    /// <param name="known">The version that is replaced, or null when the resource must be new.</param>
+    public async Task PutAsync(DavCollection collection, string name, string content, DavResource? known, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(collection);
+        EnsureSuccess(await SendAsync(
+            collection.Account!, HttpMethod.Put, Address(collection, name), null, null, ct, content, known is null ? "" : Version(known)));
+    }
+
+    /// <summary>Deletes a resource, unless it changed since it was read.</summary>
+    public async Task DeleteAsync(DavCollection collection, DavResource known, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(collection);
+        ArgumentNullException.ThrowIfNull(known);
+        EnsureSuccess(await SendAsync(
+            collection.Account!, HttpMethod.Delete, Address(collection, known.Name), null, null, ct, null, Version(known)));
+    }
+
+    private static string Version(DavResource known) => known.ETag is { Length: > 0 } etag ? etag
+        : throw new RuleException("The calendar server gives no version numbers, so changes are not safe.");
+
     /// <summary>True for a name that stays inside its collection. Names also come back from AI clients.</summary>
     internal static bool IsSafeName(string? name) =>
         name is { Length: > 0 and <= 500 }
@@ -185,8 +206,10 @@ public sealed class DavClient(IHttpClientFactory clients, ISecretProtector prote
         return Parse(answer);
     }
 
-    private async Task<Answer> SendAsync(
-        DavAccount account, HttpMethod method, Uri address, int? depth, XElement? body, CancellationToken ct)
+    /// <param name="calendar">iCalendar text to store.</param>
+    /// <param name="version">The version that must still be there, or an empty text when nothing may be there.</param>
+    private async Task<Answer> SendAsync(DavAccount account, HttpMethod method, Uri address, int? depth, XElement? body,
+        CancellationToken ct, string? calendar = null, string? version = null)
     {
         var entered = new Uri(account.ServerUrl);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -213,6 +236,24 @@ public sealed class DavClient(IHttpClientFactory clients, ISecretProtector prote
                     request.Content = new StringContent(
                         "<?xml version=\"1.0\" encoding=\"utf-8\"?>" + body.ToString(SaveOptions.DisableFormatting),
                         Encoding.UTF8, "application/xml");
+                }
+
+                if (calendar is not null)
+                {
+                    request.Content = new StringContent(calendar, Encoding.UTF8, "text/calendar");
+                }
+
+                if (version is not null)
+                {
+                    _ = version.Length == 0
+                        ? request.Headers.TryAddWithoutValidation("If-None-Match", "*")
+                        : request.Headers.TryAddWithoutValidation("If-Match", version);
+                }
+
+                if (method == HttpMethod.Get)
+                {
+                    // Web servers change the version of a compressed answer, and then refuse it when storing.
+                    request.Headers.AcceptEncoding.ParseAdd("identity");
                 }
 
                 using var client = clients.CreateClient(HttpClientName);
@@ -317,6 +358,8 @@ public sealed class DavClient(IHttpClientFactory clients, ISecretProtector prote
             HttpStatusCode.Unauthorized => "The calendar server refused the user name or password.",
             HttpStatusCode.Forbidden => "The calendar server does not allow this.",
             HttpStatusCode.NotFound or HttpStatusCode.Gone => "This calendar no longer exists on the server.",
+            HttpStatusCode.PreconditionFailed or HttpStatusCode.Conflict =>
+                "The item was changed by someone else in the meantime. Read it again first.",
             HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable => "The calendar server is too busy. Try again later.",
             _ => $"The calendar server rejected the request (status {(int)answer.Status}).",
         };
