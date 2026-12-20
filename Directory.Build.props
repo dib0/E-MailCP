@@ -6,7 +6,7 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <AnalysisLevel>latest</AnalysisLevel>
     <InvariantGlobalization>false</InvariantGlobalization>
-    <Version>1.1.0</Version>
+    <Version>1.2.0</Version>
     <Authors>Bas van den Berg</Authors>
     <RepositoryUrl>https://github.com/dib0/E-MailCP</RepositoryUrl>
   </PropertyGroup>

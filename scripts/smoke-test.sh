@@ -22,7 +22,7 @@ docker exec "$name" emailcp user add smoke --generate | grep -q "Password:"
 docker exec "$name" emailcp user list | grep -q "smoke"
 curl -fs "$url/Login" | grep -q "Sign in to E-MailCP"
 curl -fs "$url/site.css" | grep -q "color-scheme"
-curl -fs "$url/.well-known/oauth-protected-resource/mcp" | grep -q "mail.read"
+curl -fs "$url/.well-known/oauth-protected-resource/mcp" | grep -q "mail.read.*calendar.read"
 test "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$url/mcp")" = 401
 
 # Users and keys must survive a restart.

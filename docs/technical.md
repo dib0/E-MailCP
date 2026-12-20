@@ -16,18 +16,20 @@ flowchart LR
     Core --> DB[(SQLite, EF Core)]
     Worker -- "IMAP / POP3, read only" --> Mail[Mail servers]
     Core -- "Attachments on request, read only" --> Mail
-    Core -- "SMTP, only when allowed" --> Mail
+    Core -- "SMTP, drafts and sent copies, only when allowed" --> Mail
+    Core -- "CalDAV / CardDAV on request" --> Dav[Calendar servers]
+    Core -- "Tokens" --> Provider[Google, Microsoft]
 ```
 
-AI clients read the local cache that the worker fills. Only downloading an attachment makes a connection to the mail server, read-only.
+AI clients read mail from the local cache that the worker fills. Downloading an attachment makes a read-only connection to the mail server. Calendars, tasks and contacts are always read from their server and never stored.
 
 | Project | Content |
 | --- | --- |
-| `src/EMailCP.Core` | Data model, migrations, password hashing, TOTP, encryption, receiving, caching, searching, sending. No HTTP. |
+| `src/EMailCP.Core` | Data model, migrations, password hashing, TOTP, encryption, receiving, caching, searching, sending, calendars, sign-in at providers. No web pages. |
 | `src/EMailCP.Web` | Portal, OAuth server, MCP tools, background workers, command line. Builds the `emailcp` executable. |
-| `tests/EMailCP.Tests` | Unit and integration tests, with small IMAP, POP3 and SMTP servers of their own. |
+| `tests/EMailCP.Tests` | Unit and integration tests, with small IMAP, POP3, SMTP and CalDAV servers of their own. |
 
-Main libraries: .NET 10 (LTS), EF Core with SQLite, ASP.NET Core Identity, OpenIddict, the official MCP C# SDK, MailKit, Konscious Argon2, Otp.NET.
+Main libraries: .NET 10 (LTS), EF Core with SQLite, ASP.NET Core Identity, OpenIddict, the official MCP C# SDK, MailKit, Ical.Net, NodaTime, Konscious Argon2, Otp.NET.
 
 ## Data model
 
@@ -40,6 +42,10 @@ All times are UTC. Migrations are in `src/EMailCP.Core/Data/Migrations` and run 
 | `MailAccounts` | Server settings, interval, retention, send switch, status | Passwords encrypted |
 | `Messages` | Mail cache | Can always be rebuilt from the mail server |
 | `SentMail` | Audit of every attempt to send by an AI client | With the names of attachments, without their content or the text of the message |
+| `ChangeLog` (`Changes`) | Audit of every attempt to save a draft or to change a calendar | Action, calendar and title, not the content |
+| `DavAccounts` | Calendar servers, time zone, invitation switch | Passwords encrypted |
+| `DavCollections` | Calendars, task lists and address books, with the read and change switch | No content |
+| `ExternalLogins` | Sign-ins at Google and Microsoft | Tokens encrypted; removed with the account that uses them |
 | `OpenIddict*` | AI clients, permissions, tokens | Only token metadata that is needed to withdraw access |
 
 The mail server is the source of truth, `Messages` is a cache. Deleting a user removes everything that belongs to that user.
@@ -71,15 +77,59 @@ The endpoint is `/mcp`, with the streamable HTTP transport in stateless mode.
 | `list_accounts` | read | Accounts, ids, number of days available, whether sending is allowed |
 | `search_messages` | read | List or search, with filters and paging |
 | `get_message` | read | One message, in parts of 20,000 characters |
+| `get_conversation` | read | The messages before and after a message, at most 25, texts cut at 4,000 characters |
 | `get_attachment` | read | One attachment, downloaded from the mail server at that moment |
+| `save_draft` | draft | Plain text mail in the Drafts folder |
 | `send_message` | send | Plain text mail with attachments, also as a reply |
+| `list_calendars` | calendar | Calendars and task lists, and the current time of the user |
+| `search_events`, `get_event` | calendar | Events, with repeating events written out |
+| `find_free_time` | calendar | Gaps between the events of all visible calendars |
+| `search_tasks` | calendar | Open tasks, or all |
+| `create_event`, `update_event`, `delete_event` | change calendar | One event, a series, or one time of a series |
+| `create_task`, `update_task`, `delete_task` | change calendar | Tasks |
+| `respond_to_invitation` | change calendar and send | Accept, decline or tentative |
+| `search_contacts` | contacts | People in visible address books |
 
-The server is read-only unless **both** of these are true:
+Each kind of access is a scope that the user ticks on the consent page:
 
-1. the user ticked "also allow sending" for this client on the consent page (scope `mail.send`), and
-2. the user turned on sending for the mail account.
+| Access | Scope | Switch of the user |
+| --- | --- | --- |
+| read | `mail.read` | Account is active. This scope is always needed. |
+| draft | `mail.draft` | Drafts, per mail account |
+| send | `mail.send` | Sending, per mail account |
+| calendar | `calendar.read` | Read, per calendar |
+| change calendar | `calendar.write`, includes `calendar.read` | Change, per calendar |
+| contacts | `contacts.read` | Read, per address book |
 
-`send_message` is hidden from the tool list as long as it cannot be used. That is presentation only: `MailSender` checks the rules again at every call. It also limits the number of recipients (25) and messages (30 per hour per account), and writes an audit record before it sends. When the mail server refuses one recipient, nobody receives the message, so a retry does not cause duplicates. Sent mail is not copied to the Sent folder, because the mailbox is never written to.
+Nothing is changed or sent unless **both** are true: the client has the scope, and the user turned on the switch. Clients that were connected before a scope existed do not get it by themselves; they have to connect again.
+
+A tool is hidden from the tool list as long as it cannot be used. That is presentation only: the scope and the switch are checked again at every call.
+
+`MailSender` also limits the number of recipients (25) and messages (30 per hour per account), and writes an audit record before it sends. When the mail server refuses one recipient, nobody receives the message, so a retry does not cause duplicates. A mail account can have a list of allowed recipients; one address outside the list stops the whole message.
+
+`MailboxWriter` is the only code that writes to a mailbox, and it only uses `APPEND`: for drafts, and for copies of sent mail. It finds the folder with SPECIAL-USE (RFC 6154), then by usual names, unless the user entered a name. A failure to save the copy is reported as a warning, because an error would make a client send the message again.
+
+### Calendars and tasks
+
+`DavClient` speaks the needed part of WebDAV, CalDAV and CardDAV. It starts at the address of the user, then tries `/.well-known/caldav` (or `carddav`) and the root. It follows redirects itself and only within the same server, so a password never goes elsewhere. The exception is iCloud, which spreads users over servers in its own domain.
+
+- **Time zones.** Times without an offset are in the zone of the calendar account. Events are stored with their zone and its rules, so a series keeps its clock time.
+- **Repeating events** are written out with a limit on the number of times. Rules that repeat more often than 96 times per day are refused, because one hostile event could otherwise keep the server busy.
+- **Incomplete answers** are reported in `problems`. `find_free_time` refuses to answer when a calendar cannot be read completely.
+- **Changes** edit the stored event, so properties that E-MailCP does not know are kept. They use `If-Match` with the version that was read, and `If-None-Match` for new items. When someone else changed the item meanwhile, nothing is stored. Servers without versions (ETags) are read-only.
+- **Series with exceptions** cannot be moved as a whole: the exceptions belong to the old times, and deleted times would come back.
+- **Participants.** Servers with scheduling (RFC 6638) send mail when an event with participants changes. Such changes also need `mail.send`, the invitation switch of the account, and they respect the list of allowed recipients of the mail account with the same address. Events of another organizer can only be answered.
+- **Audit and limit.** `ChangeRecorder` writes a record before each attempt and limits the number per hour.
+
+### Contacts
+
+Address books are read in batches with `addressbook-multiget`, and searched here, because not every server can search. They cannot be changed.
+
+## Signing in at Google and Microsoft
+
+`SignInService` uses the authorization code flow with PKCE. The attempt is kept in an encrypted cookie of 15 minutes, bound to the user and to the `state` value. One sign-in creates one account, and the servers of that account are fixed, so a token only goes to the provider that issued it. Mail and calendars are separate sign-ins, each with only the scopes it needs.
+
+`AccessTokens` renews tokens two minutes before they expire, one renewal at a time per sign-in, because Microsoft replaces the refresh token. Mail servers get the token with SASL XOAUTH2, calendar servers as a bearer token.
 
 ### Attachments
 
@@ -114,17 +164,17 @@ The result depends on the type: text files are returned as text in parts of 20,0
 | Guessing | Per address 10 sign-in attempts per minute, and per user name and address 10 per 15 minutes. An IPv6 /64 counts as one address. As a second line the whole account locks for 15 minutes after 100 wrong passwords or 20 wrong codes, so a stranger cannot easily keep the real user out. |
 | User names | Unknown, blocked and existing users cost the same time and give the same message. |
 | Password change | Ends other sessions and, unless the user unticks the box, the access of all AI clients. |
-| Mailbox passwords and TOTP keys | Encrypted with ASP.NET Core data protection. The keys are in `/data/keys`, next to the database. This protects a copy of the database alone, not a copy of the whole folder. |
+| Mailbox and calendar passwords, provider tokens and TOTP keys | Encrypted with ASP.NET Core data protection. The keys are in `/data/keys`, next to the database. This protects a copy of the database alone, not a copy of the whole folder. |
 | Changing a server | The password must be entered again when host, port or encryption changes. A hijacked session can therefore not send a stored password to another server. |
 | Permission page | Shows where the answer goes, with international domain names in their `xn--` form, because letters of different alphabets can look the same. |
 | Encryption of connections | TLS or STARTTLS are strict and never fall back to plain text. "None" must be chosen explicitly. |
 | Ownership | Every query filters on the user. The user id comes from the session or token, never from input. |
 | Public address | Comes from the configuration, never from the `Host` header. The server refuses to start on `http://` for other hosts than localhost, unless that is explicitly allowed. |
 | Web | Strict content security policy without inline code, anti-forgery tokens on every form, only local redirects after signing in. |
-| Prompt injection | Mail is written by strangers. The tools mark it as untrusted data and tell the model to ask before sending. A model can still be misled, so sending is off by default and needs two permissions. |
+| Prompt injection | Mail is written by strangers, and anyone can put text in a calendar with an invitation. The tools mark it as untrusted data and tell the model to ask before sending or deleting. A model can still be misled, so sending and changing are off by default and need two permissions. |
 | Logs | Contain account ids and errors, no mail content or passwords. |
 
-**Accepted risks.** The mail cache is not encrypted, so protect the data folder and its backups. Users may enter any mail server address, including addresses on the internal network: only give accounts to people you trust.
+**Accepted risks.** The mail cache is not encrypted, so protect the data folder and its backups. Users may enter any mail or calendar server address, including addresses on the internal network: only give accounts to people you trust.
 
 ## Configuration
 
@@ -149,6 +199,17 @@ Set these as environment variables. A double underscore separates the section an
 | `Mail__MaxAttachments` | `10` | Per sent message |
 | `Mail__MaxSendsPerHour` | `30` | Per mail account |
 | `Mail__MaxRecipients` | `25` | Per message |
+| `Calendar__TimeoutSeconds` | `30` | Per request to a calendar server |
+| `Calendar__MaxResponseBytes` | `20971520` | Larger answers are refused |
+| `Calendar__MaxRangeDays` | `366` | Longest period for one question |
+| `Calendar__MaxEvents` | `500` | Events or tasks per answer |
+| `Calendar__MaxContacts` | `5000` | Contacts searched per address book |
+| `Calendar__MaxChangesPerHour` | `60` | Per calendar account |
+| `Calendar__MaxInvitationsPerHour` | `20` | A change that can send mail is refused after this many changes in an hour |
+| `Calendar__MaxParticipants` | `20` | Per event that is added or changed |
+| `SignIn__Google__ClientId`, `SignIn__Google__ClientSecret` | empty | Turns on signing in with Google |
+| `SignIn__Microsoft__ClientId`, `SignIn__Microsoft__ClientSecret` | empty | Turns on signing in with Microsoft |
+| `SignIn__Microsoft__Tenant` | `common` | Or `consumers`, `organizations`, or the id of one organization |
 
 The check interval (1 to 1440 minutes) and the retention period (1 to 90 days) are set by the user, per mail account.
 
