@@ -102,8 +102,6 @@ public sealed class ClientRegistration(
                 Permissions.GrantTypes.AuthorizationCode,
                 Permissions.GrantTypes.RefreshToken,
                 Permissions.ResponseTypes.Code,
-                Permissions.Prefixes.Scope + OAuthSetup.ReadScope,
-                Permissions.Prefixes.Scope + OAuthSetup.SendScope,
             },
             Requirements = { Requirements.Features.ProofKeyForCodeExchange },
         };
@@ -122,7 +120,7 @@ public sealed class ClientRegistration(
             AuthMethod = method,
             GrantTypes = [GrantTypes.AuthorizationCode, GrantTypes.RefreshToken],
             ResponseTypes = [ResponseTypes.Code],
-            Scope = $"{OAuthSetup.ReadScope} {OAuthSetup.SendScope}",
+            Scope = string.Join(' ', OAuthSetup.AllScopes),
         }, null);
     }
 

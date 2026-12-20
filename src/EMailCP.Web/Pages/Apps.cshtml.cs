@@ -9,7 +9,10 @@ namespace EMailCP.Web.Pages;
 public sealed class AppsModel(IOpenIddictAuthorizationManager authorizations, IOpenIddictApplicationManager applications)
     : PageModel
 {
-    public sealed record Client(string ApplicationId, string Name, bool CanSend, DateTimeOffset Since);
+    public sealed record Client(string ApplicationId, string Name, IReadOnlyList<string> Scopes, DateTimeOffset Since)
+    {
+        public IEnumerable<string> Badges => OAuthSetup.Optional.Where(o => Scopes.Contains(o.Name)).Select(o => o.Badge);
+    }
 
     public IReadOnlyList<Client> Clients { get; private set; } = [];
 
@@ -26,12 +29,12 @@ public sealed class AppsModel(IOpenIddictAuthorizationManager authorizations, IO
 
             var scopes = await authorizations.GetScopesAsync(authorization, ct);
             found.Add(new Client(id, await applications.GetDisplayNameAsync(application, ct) ?? "Unnamed client",
-                scopes.Contains(OAuthSetup.SendScope), await authorizations.GetCreationDateAsync(authorization, ct) ?? default));
+                scopes, await authorizations.GetCreationDateAsync(authorization, ct) ?? default));
         }
 
         // A client that signed in more than once is still one client to the user.
         Clients = found.GroupBy(c => c.ApplicationId)
-            .Select(g => g.First() with { CanSend = g.Any(c => c.CanSend), Since = g.Min(c => c.Since) })
+            .Select(g => g.First() with { Scopes = g.SelectMany(c => c.Scopes).Distinct().ToList(), Since = g.Min(c => c.Since) })
             .OrderBy(c => c.Name, StringComparer.OrdinalIgnoreCase).ToList();
     }
 

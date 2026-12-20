@@ -75,7 +75,7 @@ public sealed class PortalFixture(Dictionary<string, string>? settings = null) :
     /// Connects with the official MCP client, which does discovery, registration, PKCE and the token request itself.
     /// The browser plays the user who gives permission.
     /// </summary>
-    public async Task<McpClient> ConnectAsync(Browser browser, bool allowSend = false, string name = "Test client")
+    public async Task<McpClient> ConnectAsync(Browser browser, bool allowSend = false, string name = "Test client", params string[] allow)
     {
         var transport = new HttpClientTransport(
             new HttpClientTransportOptions
@@ -88,7 +88,7 @@ public sealed class PortalFixture(Dictionary<string, string>? settings = null) :
                     DynamicClientRegistration = new DynamicClientRegistrationOptions { ClientName = name },
                     AuthorizationCallbackHandler = async (context, _) =>
                     {
-                        var answer = await browser.ConsentAsync(context.AuthorizationUri.PathAndQuery, allowSend);
+                        var answer = await browser.ConsentAsync(context.AuthorizationUri.PathAndQuery, allowSend, allow: allow);
                         return new AuthorizationResult { Code = answer["code"], State = answer["state"], Iss = answer["iss"] };
                     },
                 },
@@ -153,7 +153,7 @@ public sealed partial class Browser(HttpClient client)
 
     /// <summary>Opens the consent page and answers it. Returns the query of the redirect to the client.</summary>
     public async Task<System.Collections.Specialized.NameValueCollection> ConsentAsync(
-        string authorizeUrl, bool allowSend, string decision = "allow")
+        string authorizeUrl, bool allowSend, string decision = "allow", params string[] allow)
     {
         // Only what is inside the consent form, exactly like a browser. The page has other forms with a token too.
         var html = await (await GetAsync(authorizeUrl)).Content.ReadAsStringAsync();
@@ -163,9 +163,9 @@ public sealed partial class Browser(HttpClient client)
             m => m.Groups[1].Value, m => WebUtility.HtmlDecode(m.Groups[2].Value));
         fields["__RequestVerificationToken"] = Token().Match(form).Groups[1].Value;
         fields["decision"] = decision;
-        if (allowSend)
+        foreach (var field in allowSend ? allow.Append("allow_send") : allow)
         {
-            fields["allow_send"] = "true";
+            fields[field] = "true";
         }
 
         using var content = new FormUrlEncodedContent(fields);

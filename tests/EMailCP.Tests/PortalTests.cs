@@ -348,7 +348,7 @@ public sealed partial class PortalTests
 
         await using var client = await portal.ConnectAsync(browser, allowSend: true, name: new string('n', 200));
         var apps = await browser.TextAsync("/Apps");
-        Assert.Contains("Read and send", apps, StringComparison.Ordinal);
+        Assert.Contains("Send mail", apps, StringComparison.Ordinal);
         Assert.DoesNotContain(new string('n', 81), apps, StringComparison.Ordinal);
 
         var result = await client.CallToolAsync("send_message", new Dictionary<string, object?>

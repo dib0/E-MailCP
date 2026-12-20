@@ -49,6 +49,7 @@ public static class CoreServices
         services.AddScoped<UserAdminService>();
         services.AddScoped<DavClient>();
         services.AddScoped<DavAccountService>();
+        services.AddScoped<CalendarReader>();
 
         // DavClient follows redirects itself, because a password may not go to every address.
         services.AddHttpClient(DavClient.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler

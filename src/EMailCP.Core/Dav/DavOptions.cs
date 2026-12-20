@@ -9,4 +9,10 @@ public sealed class DavOptions
 
     [Range(1, 600)] public int TimeoutSeconds { get; set; } = 30;
     [Range(1024, 200 * 1024 * 1024)] public int MaxResponseBytes { get; set; } = 20 * 1024 * 1024;
+
+    /// <summary>Longest period for one question.</summary>
+    [Range(1, 3660)] public int MaxRangeDays { get; set; } = 366;
+
+    /// <summary>Most events in one answer. A repeating event counts once for every time it takes place.</summary>
+    [Range(1, 5000)] public int MaxEvents { get; set; } = 500;
 }

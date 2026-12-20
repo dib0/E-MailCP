@@ -19,11 +19,12 @@ namespace EMailCP.Web.Pages.Connect;
 public sealed class AuthorizeModel(
     IOpenIddictApplicationManager applications, IOpenIddictAuthorizationManager authorizations, AppOptions options) : PageModel
 {
-    private static readonly string[] OwnFields = ["decision", "allow_send", "__RequestVerificationToken"];
+    private static readonly string[] OwnFields =
+        ["decision", "__RequestVerificationToken", .. OAuthSetup.Optional.Select(o => o.Field)];
 
     public string ClientName { get; private set; } = "";
     public string RedirectTarget { get; private set; } = "";
-    public bool WantsToSend { get; private set; }
+    public IReadOnlyList<OptionalScope> Offered { get; private set; } = [];
     public IReadOnlyList<(string Name, string Value)> Parameters { get; private set; } = [];
 
     public async Task<IActionResult> OnGetAsync(CancellationToken ct)
@@ -39,7 +40,7 @@ public sealed class AuthorizeModel(
         RedirectTarget = Uri.TryCreate(request.RedirectUri, UriKind.Absolute, out var uri)
             ? Readable(uri)
             : "";
-        WantsToSend = WantsSend(request);
+        Offered = Asked(request).ToList();
         Parameters = request.GetParameters()
             .Where(p => !OwnFields.Contains(p.Key, StringComparer.OrdinalIgnoreCase))
             .SelectMany(p => ((ImmutableArray<string?>?)p.Value ?? []).Select(v => (p.Key, v ?? "")))
@@ -47,8 +48,7 @@ public sealed class AuthorizeModel(
         return Page();
     }
 
-    public async Task<IActionResult> OnPostAsync(
-        string? decision, [FromForm(Name = "allow_send")] bool allowSend, CancellationToken ct)
+    public async Task<IActionResult> OnPostAsync(string? decision, CancellationToken ct)
     {
         var request = Current();
         if (decision != "allow")
@@ -60,15 +60,19 @@ public sealed class AuthorizeModel(
         var identity = new ClaimsIdentity("consent", Claims.Name, Claims.Role);
         identity.SetClaim(Claims.Subject, User.UserId().ToString());
 
-        // Read access is the point of connecting, so it is granted even if a client forgets to ask. Sending is only
-        // granted when the client asked for it and the user ticked the box.
+        // Read access is the point of connecting, so it is granted even if a client forgets to ask. The rest is
+        // only granted when the client asked for it and the user ticked the box.
         var scopes = new List<string> { OAuthSetup.ReadScope, Scopes.OfflineAccess };
-        if (allowSend && WantsSend(request))
+        foreach (var scope in Asked(request).Where(s => Request.Form[s.Field] == "true"))
         {
-            scopes.Add(OAuthSetup.SendScope);
+            scopes.Add(scope.Name);
+            if (scope.Includes is not null)
+            {
+                scopes.Add(scope.Includes);
+            }
         }
 
-        identity.SetScopes(scopes);
+        identity.SetScopes(scopes.Distinct());
         identity.SetResources(request.GetResources().Add(options.McpUrl).Distinct());
         var authorization = await authorizations.CreateAsync(identity, User.UserId().ToString(),
             (await applications.GetIdAsync(client, ct))!, AuthorizationTypes.Permanent, identity.GetScopes(), ct);
@@ -91,8 +95,8 @@ public sealed class AuthorizeModel(
             ?? throw new InvalidOperationException("The client does not exist.");
 
     /// <summary>A client that names no scopes gets offered everything this server has.</summary>
-    private static bool WantsSend(OpenIddictRequest request) =>
-        string.IsNullOrWhiteSpace(request.Scope) || request.HasScope(OAuthSetup.SendScope);
+    private static IEnumerable<OptionalScope> Asked(OpenIddictRequest request) =>
+        OAuthSetup.Optional.Where(s => string.IsNullOrWhiteSpace(request.Scope) || request.HasScope(s.Name));
 
     private ForbidResult Refuse(string error, string description) => Forbid(
         new AuthenticationProperties(new Dictionary<string, string?>

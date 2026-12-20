@@ -9,7 +9,6 @@ using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 using OpenIddict.Abstractions;
-using static OpenIddict.Abstractions.OpenIddictConstants;
 
 namespace EMailCP.Web.Mcp;
 
@@ -67,7 +66,7 @@ public sealed class MailTools(MailQueryService query, MailSender sender, Attachm
     public async Task<IReadOnlyList<AccountInfo>> ListAccountsAsync(ClaimsPrincipal user, CancellationToken ct)
     {
         var maySend = user.HasScope(OAuthSetup.SendScope);
-        var accounts = await query.AccountsAsync(UserId(user), ct);
+        var accounts = await query.AccountsAsync(ToolInput.UserId(user), ct);
         return accounts.Select(a => new AccountInfo(a.Id.ToString(), a.DisplayName, a.EmailAddress,
             maySend && a.SendEnabled, a.RetentionDays, a.LastSuccessUtc is { } t ? Iso(t) : null, a.LastError)).ToList();
     }
@@ -88,10 +87,10 @@ public sealed class MailTools(MailQueryService query, MailSender sender, Attachm
         [Description("Number of messages to return, 1 to 100.")] int limit = 25,
         CancellationToken ct = default)
     {
-        var (total, items) = await query.SearchAsync(UserId(user), new MailQuery
+        var (total, items) = await query.SearchAsync(ToolInput.UserId(user), new MailQuery
         {
             Text = text,
-            AccountId = string.IsNullOrWhiteSpace(accountId) ? null : ParseId(accountId, nameof(accountId)),
+            AccountId = string.IsNullOrWhiteSpace(accountId) ? null : ToolInput.ParseId(accountId, nameof(accountId)),
             Folder = folder,
             From = from,
             UnreadOnly = unreadOnly,
@@ -112,7 +111,7 @@ public sealed class MailTools(MailQueryService query, MailSender sender, Attachm
         [Description("Position in the text to start from.")] int bodyOffset = 0,
         CancellationToken ct = default)
     {
-        var m = await query.FindAsync(UserId(user), ParseId(messageId, nameof(messageId)), ct)
+        var m = await query.FindAsync(ToolInput.UserId(user), ToolInput.ParseId(messageId, nameof(messageId)), ct)
             ?? throw new McpException("This message does not exist, or is no longer in the cache.");
         var start = Math.Clamp(bodyOffset, 0, m.Body.Length);
         var end = Math.Min(m.Body.Length, start + BodyPage);
@@ -133,11 +132,11 @@ public sealed class MailTools(MailQueryService query, MailSender sender, Attachm
         [Description("Position in a text file to start from.")] int textOffset = 0,
         CancellationToken ct = default)
     {
-        var id = ParseId(messageId, nameof(messageId));
+        var id = ToolInput.ParseId(messageId, nameof(messageId));
         AttachmentFile file;
         try
         {
-            file = await attachments.GetAsync(UserId(user), id, attachmentNumber, ct);
+            file = await attachments.GetAsync(ToolInput.UserId(user), id, attachmentNumber, ct);
         }
         catch (MailRuleException ex)
         {
@@ -191,18 +190,18 @@ public sealed class MailTools(MailQueryService query, MailSender sender, Attachm
 
         try
         {
-            var sent = await sender.SendAsync(UserId(user), new SendRequest
+            var sent = await sender.SendAsync(ToolInput.UserId(user), new SendRequest
             {
-                AccountId = ParseId(accountId, nameof(accountId)),
+                AccountId = ToolInput.ParseId(accountId, nameof(accountId)),
                 To = to ?? [],
                 Cc = cc ?? [],
                 Bcc = bcc ?? [],
                 Subject = subject,
                 Body = body,
                 ReplyToMessageId = string.IsNullOrWhiteSpace(replyToMessageId)
-                    ? null : ParseId(replyToMessageId, nameof(replyToMessageId)),
+                    ? null : ToolInput.ParseId(replyToMessageId, nameof(replyToMessageId)),
                 Attachments = (attachments ?? []).Select(ToOutgoing).ToList(),
-                ClientName = await ClientNameAsync(user, ct),
+                ClientName = await ToolInput.ClientNameAsync(applications, user, ct),
             }, ct);
             return new SendReport(sent.From, sent.Recipients, sent.Subject, sent.Attachments);
         }
@@ -241,19 +240,9 @@ public sealed class MailTools(MailQueryService query, MailSender sender, Attachm
             FileName = input.FileName,
             ContentType = input.ContentType,
             Content = content,
-            FromMessageId = input.FromMessageId is null ? null : ParseId(input.FromMessageId, "fromMessageId"),
+            FromMessageId = input.FromMessageId is null ? null : ToolInput.ParseId(input.FromMessageId, "fromMessageId"),
             Number = input.AttachmentNumber,
         };
-    }
-
-    internal static Guid UserId(ClaimsPrincipal user) =>
-        Guid.TryParse(user.GetClaim(Claims.Subject), out var id) ? id : throw new McpException("Not signed in.");
-
-    private async Task<string> ClientNameAsync(ClaimsPrincipal user, CancellationToken ct)
-    {
-        var clientId = user.GetClaim(Claims.ClientId);
-        var application = string.IsNullOrEmpty(clientId) ? null : await applications.FindByClientIdAsync(clientId, ct);
-        return application is null ? "" : await applications.GetDisplayNameAsync(application, ct) ?? "";
     }
 
     private static MessageInfo Summary(CachedMessage m)
@@ -263,9 +252,6 @@ public sealed class MailTools(MailQueryService query, MailSender sender, Attachm
         return new MessageInfo(m.Id.ToString(), m.MailAccountId.ToString(), m.Folder, m.From, m.To, m.Subject,
             Iso(m.ReceivedUtc), m.IsRead, m.Attachments.Length > 0, text.Length > 200 ? text[..200] + "..." : text);
     }
-
-    private static Guid ParseId(string value, string name) =>
-        Guid.TryParse(value, out var id) ? id : throw new McpException($"{name} is not a valid id.");
 
     private static DateTime? ParseTime(string? value, string name)
     {

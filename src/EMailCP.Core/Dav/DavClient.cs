@@ -15,6 +15,10 @@ namespace EMailCP.Core.Dav;
 /// <summary>A collection as the server describes it.</summary>
 public sealed record FoundCollection(string Url, string Name);
 
+/// <param name="Name">Last part of the address within the collection, exactly as the server writes it.</param>
+/// <param name="ETag">Version of the resource, including quotes. Null when the server does not give one.</param>
+public sealed record DavResource(string Name, string? ETag, string Content);
+
 /// <summary>
 /// The part of WebDAV and CalDAV (RFC 4918 and 4791) that is needed here. The only place where calendar passwords
 /// are decrypted, and they only go to the server the user entered.
@@ -28,10 +32,11 @@ public sealed class DavClient(IHttpClientFactory clients, ISecretProtector prote
     private static readonly XNamespace Dav = "DAV:";
     private static readonly XNamespace Cal = "urn:ietf:params:xml:ns:caldav";
     private static readonly HttpMethod PropFind = new("PROPFIND");
+    private static readonly HttpMethod Report = new("REPORT");
 
     private readonly DavOptions _options = options.Value;
 
-    private sealed record Answer(HttpStatusCode Status, Uri Address, string Body);
+    private sealed record Answer(HttpStatusCode Status, Uri Address, string? ETag, string Body);
 
     private sealed record Entry(Uri Address, IReadOnlyDictionary<XName, XElement> Properties)
     {
@@ -90,6 +95,39 @@ public sealed class DavClient(IHttpClientFactory clients, ISecretProtector prote
         throw new RuleException("No calendars were found at this address. Check the address with your provider.");
     }
 
+    /// <summary>All resources with a component of this kind (VEVENT) that touches the period.</summary>
+    public Task<IReadOnlyList<DavResource>> QueryAsync(
+        DavCollection calendar, string component, DateTime fromUtc, DateTime toUtc, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(calendar);
+        var body = new XElement(Cal + "calendar-query",
+            new XElement(Dav + "prop", new XElement(Dav + "getetag"), new XElement(Cal + "calendar-data")),
+            new XElement(Cal + "filter", new XElement(Cal + "comp-filter", new XAttribute("name", "VCALENDAR"),
+                new XElement(Cal + "comp-filter", new XAttribute("name", component), new XElement(Cal + "time-range",
+                    new XAttribute("start", Stamp(fromUtc)), new XAttribute("end", Stamp(toUtc)))))));
+        return ReportAsync(calendar, body, Cal + "calendar-data", ct);
+    }
+
+    /// <summary>One resource, or null when it does not exist (any more).</summary>
+    public async Task<DavResource?> GetAsync(DavCollection collection, string name, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(collection);
+        var answer = await SendAsync(collection.Account!, HttpMethod.Get, Address(collection, name), null, null, ct);
+        if (answer.Status is HttpStatusCode.NotFound or HttpStatusCode.Gone)
+        {
+            return null;
+        }
+
+        EnsureSuccess(answer);
+        return new DavResource(name, answer.ETag, answer.Body);
+    }
+
+    /// <summary>True for a name that stays inside its collection. Names also come back from AI clients.</summary>
+    internal static bool IsSafeName(string? name) =>
+        name is { Length: > 0 and <= 500 }
+        && name.All(c => c is > ' ' and <= '~' and not ('/' or '\\' or '?' or '#'))
+        && Uri.UnescapeDataString(name) is var plain && plain is not ("." or "..") && plain.IndexOfAny(['/', '\\']) < 0;
+
     /// <summary>
     /// A password only goes to the server it was entered for. The exception is iCloud, which keeps the data of each
     /// user on a numbered server within the same domain.
@@ -100,6 +138,36 @@ public sealed class DavClient(IHttpClientFactory clients, ISecretProtector prote
             || (target.Scheme == Uri.UriSchemeHttps && IsICloud(entered) && IsICloud(target)));
 
     private static bool IsICloud(Uri uri) => uri.IdnHost.EndsWith(".icloud.com", StringComparison.OrdinalIgnoreCase);
+
+    private static Uri Address(DavCollection collection, string name) =>
+        IsSafeName(name) ? new Uri(collection.Url + name) : throw new RuleException("This is not a valid id.");
+
+    private async Task<IReadOnlyList<DavResource>> ReportAsync(
+        DavCollection collection, XElement body, XName data, CancellationToken ct)
+    {
+        var root = new Uri(collection.Url);
+        var answer = await SendAsync(collection.Account!, Report, root, 1, body, ct);
+        EnsureSuccess(answer);
+        var found = new List<DavResource>();
+        foreach (var entry in Parse(answer))
+        {
+            if (entry[data]?.Value is { Length: > 0 } content && NameIn(root, entry.Address) is { } name)
+            {
+                found.Add(new DavResource(name, entry[Dav + "getetag"]?.Value.Trim(), content));
+            }
+        }
+
+        return found;
+    }
+
+    private static string? NameIn(Uri collection, Uri resource)
+    {
+        // Compared without escaping, because servers differ in how they write characters such as @.
+        var path = resource.AbsolutePath;
+        var slash = path.LastIndexOf('/') + 1;
+        return Uri.UnescapeDataString(path[..slash]) == Uri.UnescapeDataString(collection.AbsolutePath)
+            && IsSafeName(path[slash..]) ? path[slash..] : null;
+    }
 
     /// <summary>Returns nothing when there is no WebDAV at this address.</summary>
     private async Task<IReadOnlyList<Entry>> PropFindAsync(
@@ -156,7 +224,9 @@ public sealed class DavClient(IHttpClientFactory clients, ISecretProtector prote
                     continue;
                 }
 
-                return new Answer(response.StatusCode, address, await ReadAsync(response, timeout.Token));
+                // Not through the typed property, which refuses the unquoted versions some servers give.
+                var etag = response.Headers.TryGetValues("ETag", out var values) ? values.FirstOrDefault() : null;
+                return new Answer(response.StatusCode, address, etag, await ReadAsync(response, timeout.Token));
             }
         }
         catch (Exception ex) when (ex is not RuleException && !ct.IsCancellationRequested)
@@ -255,6 +325,8 @@ public sealed class DavClient(IHttpClientFactory clients, ISecretProtector prote
             throw new RuleException(message);
         }
     }
+
+    internal static string Stamp(DateTime utc) => utc.ToString("yyyyMMdd'T'HHmmss'Z'", CultureInfo.InvariantCulture);
 
     internal static string Describe(Exception exception) => exception switch
     {
