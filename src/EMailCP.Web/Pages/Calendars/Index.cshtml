@@ -1,0 +1,47 @@
+@page
+@model IndexModel
+@{ ViewData["Title"] = "Calendars"; }
+<div class="row title">
+    <h1 class="grow">Calendar accounts</h1>
+    <a class="button" asp-page="/Calendars/Edit">Add account</a>
+</div>
+@if (Model.Accounts.Count == 0)
+{
+    <div class="card">
+        <h2>No calendars yet</h2>
+        <p>Add a calendar server (CalDAV) to make your calendars available to your AI assistant.</p>
+    </div>
+}
+@foreach (var account in Model.Accounts)
+{
+    <section class="card">
+        <div class="row">
+            <div class="grow">
+                <h2>@account.DisplayName</h2>
+                <span class="muted">@account.Username, @(new Uri(account.ServerUrl).Host)</span>
+            </div>
+            @if (!account.IsEnabled)
+            {
+                <span class="badge off">Paused</span>
+            }
+        </div>
+        <ul class="plain">
+            @foreach (var item in account.Collections.OrderBy(c => c.Name, StringComparer.OrdinalIgnoreCase))
+            {
+                <li class="row">
+                    <span class="grow">@item.Name</span>
+                    <span class="badge @(item.ReadEnabled && !item.WriteEnabled ? "" : "off")">@IndexModel.Access(item)</span>
+                </li>
+            }
+        </ul>
+        <div class="row">
+            <a class="button secondary" asp-page="/Calendars/Edit" asp-route-id="@account.Id">Edit</a>
+            <form method="post" asp-page-handler="Refresh" asp-route-id="@account.Id"><button class="secondary">Look for new calendars</button></form>
+            <form method="post" asp-page-handler="Delete" asp-route-id="@account.Id"
+                  data-confirm="Remove @account.DisplayName? Nothing changes on the calendar server.">
+                <button class="danger">Remove</button>
+            </form>
+        </div>
+    </section>
+}
+<p class="muted">Calendars are read from the server when your assistant asks for them. E-MailCP keeps no copy.</p>

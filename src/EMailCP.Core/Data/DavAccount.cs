@@ -1,0 +1,41 @@
+namespace EMailCP.Core.Data;
+
+/// <summary>A calendar server (CalDAV) that belongs to one user. Its content is never stored here.</summary>
+public sealed class DavAccount
+{
+    public Guid Id { get; set; }
+    public Guid UserId { get; set; }
+    public AppUser? User { get; set; }
+
+    public string DisplayName { get; set; } = "";
+    public string ServerUrl { get; set; } = "";
+    public string Username { get; set; } = "";
+
+    /// <summary>Encrypted with the data protection keys; never shown in the portal or over MCP.</summary>
+    public string PasswordProtected { get; set; } = "";
+
+    /// <summary>IANA name, for example Europe/Amsterdam. Used when a time comes without a zone.</summary>
+    public string TimeZone { get; set; } = "UTC";
+
+    /// <summary>When false the account is invisible to AI clients.</summary>
+    public bool IsEnabled { get; set; } = true;
+
+    public List<DavCollection> Collections { get; } = [];
+}
+
+/// <summary>One calendar of an account, with what the user allows AI clients to do with it.</summary>
+public sealed class DavCollection
+{
+    public Guid Id { get; set; }
+    public Guid DavAccountId { get; set; }
+    public DavAccount? Account { get; set; }
+
+    /// <summary>Absolute address, always with a slash at the end.</summary>
+    public string Url { get; set; } = "";
+    public string Name { get; set; } = "";
+
+    public bool ReadEnabled { get; set; }
+
+    /// <summary>Off by default. Also needs <see cref="ReadEnabled"/>, and permission for the AI client.</summary>
+    public bool WriteEnabled { get; set; }
+}

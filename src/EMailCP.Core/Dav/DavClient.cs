@@ -1,0 +1,268 @@
+using System.Globalization;
+using System.Net;
+using System.Net.Http.Headers;
+using System.Security.Authentication;
+using System.Text;
+using System.Xml;
+using System.Xml.Linq;
+using EMailCP.Core.Data;
+using EMailCP.Core.Mail;
+using EMailCP.Core.Security;
+using Microsoft.Extensions.Options;
+
+namespace EMailCP.Core.Dav;
+
+/// <summary>A collection as the server describes it.</summary>
+public sealed record FoundCollection(string Url, string Name);
+
+/// <summary>
+/// The part of WebDAV and CalDAV (RFC 4918 and 4791) that is needed here. The only place where calendar passwords
+/// are decrypted, and they only go to the server the user entered.
+/// </summary>
+public sealed class DavClient(IHttpClientFactory clients, ISecretProtector protector, IOptions<DavOptions> options)
+{
+    public const string HttpClientName = "dav";
+    private const int MaxRedirects = 5;
+    private const int MaxCollections = 200;
+
+    private static readonly XNamespace Dav = "DAV:";
+    private static readonly XNamespace Cal = "urn:ietf:params:xml:ns:caldav";
+    private static readonly HttpMethod PropFind = new("PROPFIND");
+
+    private readonly DavOptions _options = options.Value;
+
+    private sealed record Answer(HttpStatusCode Status, Uri Address, string Body);
+
+    private sealed record Entry(Uri Address, IReadOnlyDictionary<XName, XElement> Properties)
+    {
+        public XElement? this[XName name] => Properties.GetValueOrDefault(name);
+
+        public Uri? Link(XName name) =>
+            this[name]?.Element(Dav + "href")?.Value.Trim() is { Length: > 0 } href
+            && Uri.TryCreate(Address, href, out var uri) ? uri : null;
+
+        public bool IsA(XName type) => this[Dav + "resourcetype"]?.Element(type) is not null;
+    }
+
+    /// <summary>Finds the calendars of an account. The address may be that of the server, the user or one calendar.</summary>
+    /// <exception cref="RuleException">The server cannot be used; the message says why.</exception>
+    public async Task<IReadOnlyList<FoundCollection>> FindCalendarsAsync(DavAccount account, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(account);
+        var start = new Uri(account.ServerUrl);
+        XName[] wanted =
+        [
+            Dav + "resourcetype", Dav + "displayname", Dav + "current-user-principal",
+            Cal + "calendar-home-set", Cal + "supported-calendar-component-set",
+        ];
+
+        foreach (var address in new[] { start, new Uri(start, "/.well-known/caldav"), new Uri(start, "/") }.Distinct())
+        {
+            var entry = (await PropFindAsync(account, address, 0, wanted, ct)).FirstOrDefault();
+            if (entry is null)
+            {
+                continue;
+            }
+
+            if (entry.IsA(Cal + "calendar"))
+            {
+                return [Describe(entry)];
+            }
+
+            var home = entry.Link(Cal + "calendar-home-set");
+            if (home is null && entry.Link(Dav + "current-user-principal") is { } principal)
+            {
+                home = (await PropFindAsync(account, principal, 0, [Cal + "calendar-home-set"], ct))
+                    .FirstOrDefault()?.Link(Cal + "calendar-home-set");
+            }
+
+            if (home is not null)
+            {
+                return (await PropFindAsync(account, home, 1, wanted, ct))
+                    .Where(e => e.IsA(Cal + "calendar") && HasEvents(e) && IsTrusted(start, e.Address))
+                    .Select(Describe)
+                    .DistinctBy(c => c.Url)
+                    .Take(MaxCollections)
+                    .ToList();
+            }
+        }
+
+        throw new RuleException("No calendars were found at this address. Check the address with your provider.");
+    }
+
+    /// <summary>
+    /// A password only goes to the server it was entered for. The exception is iCloud, which keeps the data of each
+    /// user on a numbered server within the same domain.
+    /// </summary>
+    internal static bool IsTrusted(Uri entered, Uri target) =>
+        target.Scheme == entered.Scheme && target.Port == entered.Port && target.UserInfo.Length == 0
+        && (target.IdnHost.Equals(entered.IdnHost, StringComparison.OrdinalIgnoreCase)
+            || (target.Scheme == Uri.UriSchemeHttps && IsICloud(entered) && IsICloud(target)));
+
+    private static bool IsICloud(Uri uri) => uri.IdnHost.EndsWith(".icloud.com", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Returns nothing when there is no WebDAV at this address.</summary>
+    private async Task<IReadOnlyList<Entry>> PropFindAsync(
+        DavAccount account, Uri address, int depth, IEnumerable<XName> properties, CancellationToken ct)
+    {
+        var body = new XElement(Dav + "propfind", new XElement(Dav + "prop", properties.Select(p => new XElement(p))));
+        var answer = await SendAsync(account, PropFind, address, depth, body, ct);
+        if (answer.Status is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed or HttpStatusCode.Gone
+            or HttpStatusCode.NotImplemented or HttpStatusCode.BadRequest or HttpStatusCode.OK)
+        {
+            return [];
+        }
+
+        EnsureSuccess(answer);
+        return Parse(answer);
+    }
+
+    private async Task<Answer> SendAsync(
+        DavAccount account, HttpMethod method, Uri address, int? depth, XElement? body, CancellationToken ct)
+    {
+        var entered = new Uri(account.ServerUrl);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(_options.TimeoutSeconds));
+        try
+        {
+            for (var i = 0; i <= MaxRedirects; i++)
+            {
+                if (!IsTrusted(entered, address))
+                {
+                    throw new RuleException($"The server refers to another address: {address.GetLeftPart(UriPartial.Authority)}. "
+                        + "If you trust it, enter that address for this account.");
+                }
+
+                using var request = new HttpRequestMessage(method, address);
+                request.Headers.Authorization = Authorization(account);
+                if (depth is { } d)
+                {
+                    request.Headers.Add("Depth", d.ToString(CultureInfo.InvariantCulture));
+                }
+
+                if (body is not null)
+                {
+                    request.Content = new StringContent(
+                        "<?xml version=\"1.0\" encoding=\"utf-8\"?>" + body.ToString(SaveOptions.DisableFormatting),
+                        Encoding.UTF8, "application/xml");
+                }
+
+                using var client = clients.CreateClient(HttpClientName);
+                client.Timeout = Timeout.InfiniteTimeSpan;
+                using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+                if ((int)response.StatusCode is 301 or 302 or 303 or 307 or 308 && response.Headers.Location is { } location)
+                {
+                    address = new Uri(address, location);
+                    continue;
+                }
+
+                return new Answer(response.StatusCode, address, await ReadAsync(response, timeout.Token));
+            }
+        }
+        catch (Exception ex) when (ex is not RuleException && !ct.IsCancellationRequested)
+        {
+            throw new RuleException(Describe(ex));
+        }
+
+        throw new RuleException("The calendar server keeps referring to other addresses.");
+    }
+
+    private AuthenticationHeaderValue Authorization(DavAccount account) => new("Basic", Convert.ToBase64String(
+        Encoding.UTF8.GetBytes($"{account.Username}:{protector.Unprotect(account.PasswordProtected)}")));
+
+    private async Task<string> ReadAsync(HttpResponseMessage response, CancellationToken ct)
+    {
+        await using var stream = await response.Content.ReadAsStreamAsync(ct);
+        using var buffer = new MemoryStream();
+        var chunk = new byte[81920];
+        int count;
+        while ((count = await stream.ReadAsync(chunk, ct)) > 0)
+        {
+            if (buffer.Length + count > _options.MaxResponseBytes)
+            {
+                throw new RuleException("The answer of the calendar server is too large.");
+            }
+
+            buffer.Write(chunk, 0, count);
+        }
+
+        return Encoding.UTF8.GetString(buffer.GetBuffer(), 0, (int)buffer.Length);
+    }
+
+    private static List<Entry> Parse(Answer answer)
+    {
+        XDocument document;
+        try
+        {
+            // No DTD: that prevents entity attacks and loading of other files.
+            using var text = new StringReader(answer.Body.TrimStart('\uFEFF'));
+            using var reader = XmlReader.Create(text, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null });
+            document = XDocument.Load(reader);
+        }
+        catch (XmlException)
+        {
+            throw new RuleException("The calendar server gave an answer that cannot be read.");
+        }
+
+        var entries = new List<Entry>();
+        foreach (var response in document.Root!.Elements(Dav + "response"))
+        {
+            if (!Uri.TryCreate(answer.Address, response.Element(Dav + "href")?.Value.Trim(), out var address))
+            {
+                continue;
+            }
+
+            var properties = new Dictionary<XName, XElement>();
+            foreach (var property in response.Elements(Dav + "propstat")
+                .Where(p => p.Element(Dav + "status")?.Value.Contains(" 200", StringComparison.Ordinal) == true)
+                .SelectMany(p => p.Elements(Dav + "prop").Elements()))
+            {
+                properties[property.Name] = property;
+            }
+
+            entries.Add(new Entry(address, properties));
+        }
+
+        return entries;
+    }
+
+    private static FoundCollection Describe(Entry entry)
+    {
+        var url = entry.Address.GetLeftPart(UriPartial.Path);
+        var name = entry[Dav + "displayname"]?.Value.Replace('/', '-').Replace('\\', '-');
+        return new FoundCollection(url.EndsWith('/') ? url : url + "/", AttachmentService.CleanName(
+            string.IsNullOrWhiteSpace(name) ? Uri.UnescapeDataString(entry.Address.AbsolutePath.TrimEnd('/')) : name));
+    }
+
+    /// <summary>A server that does not say what a calendar is for, accepts everything.</summary>
+    private static bool HasEvents(Entry entry) =>
+        entry[Cal + "supported-calendar-component-set"] is not { HasElements: true } set
+        || set.Elements(Cal + "comp").Any(c => c.Attribute("name")?.Value == "VEVENT");
+
+    private static void EnsureSuccess(Answer answer)
+    {
+        var message = answer.Status switch
+        {
+            < HttpStatusCode.BadRequest => null,
+            HttpStatusCode.Unauthorized => "The calendar server refused the user name or password.",
+            HttpStatusCode.Forbidden => "The calendar server does not allow this.",
+            HttpStatusCode.NotFound or HttpStatusCode.Gone => "This calendar no longer exists on the server.",
+            HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable => "The calendar server is too busy. Try again later.",
+            _ => $"The calendar server rejected the request (status {(int)answer.Status}).",
+        };
+        if (message is not null)
+        {
+            throw new RuleException(message);
+        }
+    }
+
+    internal static string Describe(Exception exception) => exception switch
+    {
+        SecretUnreadableException => exception.Message,
+        OperationCanceledException => "The calendar server did not answer in time.",
+        HttpRequestException { InnerException: AuthenticationException } =>
+            "No secure connection: the certificate of the calendar server is not trusted.",
+        HttpRequestException or IOException => "The calendar server could not be reached. Check the address.",
+        _ => "Unexpected error while talking to the calendar server.",
+    };
+}

@@ -25,6 +25,8 @@ public sealed partial class PortalTests
     [Theory]
     [InlineData("/")]
     [InlineData("/Accounts/Edit")]
+    [InlineData("/Calendars")]
+    [InlineData("/Calendars/Edit")]
     [InlineData("/Apps")]
     [InlineData("/Activity")]
     [InlineData("/Security")]
@@ -319,7 +321,7 @@ public sealed partial class PortalTests
         using var portal = new PortalFixture();
         Assert.DoesNotContain("style=", await portal.NewBrowser().TextAsync("/Login"), StringComparison.Ordinal);
         var browser = await portal.SignedInAsync();
-        foreach (var page in new[] { "/", "/Accounts/Edit", "/Apps", "/Activity", "/Security" })
+        foreach (var page in new[] { "/", "/Accounts/Edit", "/Calendars", "/Calendars/Edit", "/Apps", "/Activity", "/Security" })
         {
             Assert.DoesNotContain("style=", await browser.TextAsync(page), StringComparison.Ordinal);
         }

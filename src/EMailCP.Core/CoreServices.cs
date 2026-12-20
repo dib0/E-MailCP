@@ -1,6 +1,8 @@
+using System.Net;
 using System.Runtime.CompilerServices;
 using System.Text;
 using EMailCP.Core.Data;
+using EMailCP.Core.Dav;
 using EMailCP.Core.Mail;
 using EMailCP.Core.Security;
 using Microsoft.AspNetCore.Identity;
@@ -32,6 +34,9 @@ public static class CoreServices
         services.AddOptions<MailOptions>().Bind(configuration.GetSection(MailOptions.Section))
             .ValidateDataAnnotations().ValidateOnStart();
 
+        services.AddOptions<DavOptions>().Bind(configuration.GetSection(DavOptions.Section))
+            .ValidateDataAnnotations().ValidateOnStart();
+
         services.AddSingleton<ISecretProtector, SecretProtector>();
         services.AddSingleton<SyncLocks>();
         services.AddScoped<MailConnector>();
@@ -42,6 +47,17 @@ public static class CoreServices
         services.AddScoped<AttachmentService>();
         services.AddScoped<MailSender>();
         services.AddScoped<UserAdminService>();
+        services.AddScoped<DavClient>();
+        services.AddScoped<DavAccountService>();
+
+        // DavClient follows redirects itself, because a password may not go to every address.
+        services.AddHttpClient(DavClient.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+        {
+            AllowAutoRedirect = false,
+            UseCookies = false,
+            AutomaticDecompression = DecompressionMethods.All,
+            ConnectTimeout = TimeSpan.FromSeconds(15),
+        });
 
         // Registered before Identity, which only adds a hasher when there is none yet.
         services.AddScoped<IPasswordHasher<AppUser>, Argon2PasswordHasher>();

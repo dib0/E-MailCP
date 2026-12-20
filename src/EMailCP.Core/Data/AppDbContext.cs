@@ -11,6 +11,8 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
     public DbSet<MailAccount> MailAccounts => Set<MailAccount>();
     public DbSet<CachedMessage> Messages => Set<CachedMessage>();
     public DbSet<SentMailLog> SentMail => Set<SentMailLog>();
+    public DbSet<DavAccount> DavAccounts => Set<DavAccount>();
+    public DbSet<DavCollection> DavCollections => Set<DavCollection>();
 
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
     {
@@ -55,6 +57,23 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
             e.HasOne(s => s.User).WithMany().HasForeignKey(s => s.UserId).OnDelete(DeleteBehavior.Cascade);
             e.HasIndex(s => new { s.UserId, s.CreatedUtc });
             e.HasIndex(s => new { s.MailAccountId, s.CreatedUtc });
+        });
+
+        builder.Entity<DavAccount>(e =>
+        {
+            e.HasOne(a => a.User).WithMany().HasForeignKey(a => a.UserId).OnDelete(DeleteBehavior.Cascade);
+            e.HasIndex(a => a.UserId);
+            e.Property(a => a.DisplayName).HasMaxLength(100);
+            e.Property(a => a.ServerUrl).HasMaxLength(1000);
+            e.Property(a => a.Username).HasMaxLength(254);
+            e.Property(a => a.TimeZone).HasMaxLength(100);
+        });
+
+        builder.Entity<DavCollection>(e =>
+        {
+            e.HasOne(c => c.Account).WithMany(a => a.Collections)
+                .HasForeignKey(c => c.DavAccountId).OnDelete(DeleteBehavior.Cascade);
+            e.HasIndex(c => new { c.DavAccountId, c.Url }).IsUnique();
         });
     }
 
